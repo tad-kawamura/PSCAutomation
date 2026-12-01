@@ -16,6 +16,7 @@ internal static class LearningChecks
         SessionFlowChecks();
         NozzleFlowChecks();
         JudgeChecks();
+        MaxFlowChecks();
         WriteFailureChecks();
         PressedRowChecks();
         NextStepChecks();
@@ -44,11 +45,11 @@ internal static class LearningChecks
         link.LineSent += sent.Add;
 
         // 並べる行は全部パネルの行として読め、重複がない(版 11: 発振器 6・バルブを動かす・着磁 1・減磁 4(しっかり・ちょんちょん 3)・ノズル 8・測り直す・
-        // スペーサー 4・完了・取消・測定停止)。
+        // スペーサー 4・完了・取消・測定停止・判定(版 13)・最大流量の確認(版 14))。
         var lines = As100201VirtualPanelLink.AllCommands.Select(c => c.Line).ToList();
-        Check(lines.Count == 31 && lines.Distinct().Count() == 31 && lines.Contains("JUDGE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:NA") &&
+        Check(lines.Count == 32 && lines.Distinct().Count() == 32 && lines.Contains("JUDGE") && lines.Contains("ACT:MAXFLOW:DONE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:NA") &&
             lines[0] == "PHASE:PC1" && lines.Contains("VALVE") && lines.Contains("REMEASURE") &&
-            lines[^4] == "DONE" && lines[^3] == "UNDO" && lines[^2] == "STOP" && lines[^1] == "JUDGE", "virtual panel command list");
+            lines[^5] == "DONE" && lines[^4] == "UNDO" && lines[^3] == "STOP" && lines[^2] == "JUDGE" && lines[^1] == "ACT:MAXFLOW:DONE", "virtual panel command list");
         Check(!link.Press("ACT:MAG") && received.Count == 0, "pressed before connection");
 
         await panel.VerifyAsync();
@@ -188,7 +189,9 @@ internal static class LearningChecks
         // 版 11(2026-12-01、ちょんちょんの画面)。版 10 までのスケッチは書き込み直しを求める。
         // 版 12(2026-12-01、ちょんちょんの画面に DC のボタン)。版 11 までのスケッチは書き込み直しを求める。
         // 版 13(2026-12-01、判定ボタン)。版 12 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:13") is null, "panel version 13 rejected");
+        // 版 14(2026-12-01、最大流量の確認の画面。PC が MAXFLOWCHECK: を送る)。版 13 までのスケッチは書き込み直しを求める。
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:14") is null, "panel version 14 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:13")?.Contains("版 13") == true, "panel version 13 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:12")?.Contains("版 12") == true, "panel version 12 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:11")?.Contains("版 11") == true, "panel version 11 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:10")?.Contains("版 10") == true, "panel version 10 accepted");
@@ -431,6 +434,105 @@ internal static class LearningChecks
             "judge refused without serial");
         Pass("judge button (v13): JUDGE line; rise = 6 points before the threshold (PC up, CR down), rated = flow at +-30 mA (both passes), DC average, " +
             "not measured / not reached / no flow / after a jump; panel line and ledger note; judge row (kind 判定) keeps counts and undo target, reads back; refusals");
+    }
+
+    // 3f. 最大流量の確認(画面②、版 14、2026-12-01 人の要望と決定)と、止めた測定の判定(版 14 の直し)
+    private static void MaxFlowChecks()
+    {
+        Check(As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE", out var c) && c.Kind == As100201PanelCommandKind.MaxFlowCheck &&
+            c.Operation == As100201Operation.MaxFlow && c.DisplayName == "最大流量を確認した" &&
+            !As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE:MOVED", out _) && !As100201PanelCommand.TryParse("ACT:MAXFLOW:START", out _), "MAXFLOW line");
+        Check(As100201PanelProtocol.PanelVersion == 14 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 14");
+
+        // 高い・合う・低い: 判定と同じ模擬の波形(PC +30 mA で 3.90、CR -30 mA で 5.13〜5.14 L/min)。
+        var current = new List<double>();
+        var flow = new List<double>();
+        void Ramp(double from, double to, Func<double, double> q)
+        {
+            int n = (int)Math.Round(Math.Abs(to - from) / 0.024);
+            for (int i = 0; i <= n; i++) { double x = from + (to - from) * i / n; current.Add(x); flow.Add(q(x)); }
+        }
+        static double PcFlow(double x) => x > 4 ? (x - 4) * 0.15 : 0.05;
+        static double CrFlow(double x) => x < 9.5 ? (9.5 - x) * 0.13 : 0.05;
+        Ramp(-5, 30.6, PcFlow); Ramp(30.6, 25, PcFlow);
+        long crStart = current.Count;
+        Ramp(20, -30.6, CrFlow); Ramp(-30.6, -25, CrFlow);
+        var judge = new As100201JudgeSettings();
+        As100201JudgeSegment[] both = [new(true, false, 0), new(false, false, crStart)];
+        var high = As100201Judgement.CheckMaxFlow(current, flow, 0.01, both, judge, new As100201MaxFlowSettings { PcMatchMax = 3.8 });
+        Check(high.Pc is { Level: As100201FlowLevel.High, Text: "3.90 / 3.90 L/min（平均 3.90）" } && high.Cr.Level == As100201FlowLevel.Match, "max flow high: " + high.Pc + high.Cr);
+        var low = As100201Judgement.CheckMaxFlow(current, flow, 0.01, both, judge, new As100201MaxFlowSettings { PcMatchMin = 4.0, CrMatchMin = 5.5 });
+        Check(low.Pc.Level == As100201FlowLevel.Low && low.Cr.Level == As100201FlowLevel.Low, "max flow low");
+        var defaults = new As100201MaxFlowSettings();
+        Check(defaults is { PcMatchMin: 3.5, PcMatchMax: 3.9, CrMatchMin: 4.6, CrMatchMax: 5.9 }, "max flow defaults (provisional)");
+        var pcOnly = As100201Judgement.CheckMaxFlow(current, flow, 0.01, [new(true, false, 0)], judge, new As100201MaxFlowSettings { PcMatchMax = 4.0 });
+        Check(pcOnly.Pc.Level == As100201FlowLevel.Match && pcOnly.Cr is { Level: As100201FlowLevel.None, Text: As100201Judgement.NotMeasured }, "max flow pc only");
+        var dc = As100201Judgement.CheckMaxFlow(Enumerable.Repeat(-30.0, 500).ToList(), Enumerable.Repeat(6.2, 500).ToList(), 0.01,
+            [new(false, true, 0)], judge, defaults);
+        Check(dc.Cr is { Level: As100201FlowLevel.High, Text: "6.20 L/min" }, "max flow dc: " + dc.Cr);
+        string line = high.PanelLine();
+        string[] items = line[As100201MaxFlowResult.PanelPrefix.Length..].Split(';');
+        Check(line.StartsWith("MAXFLOW:H|3.90 / 3.90 L/min", StringComparison.Ordinal) && items.Length == 3 && items[1].StartsWith("M|5.1", StringComparison.Ordinal) &&
+            items[2].Contains("PC 3.5〜3.8L/min（+30mA）") && items[2].Contains("CR 4.6〜5.9L/min（-30mA）"), "max flow panel line: " + line);
+        Check(pcOnly.LedgerNote().StartsWith("確認した、PC 3.90 / 3.90 L/min（平均 3.90） 合う、CR ―（測っていない）", StringComparison.Ordinal),
+            "max flow ledger note: " + pcOnly.LedgerNote());
+
+        // 済んだか: ①のあと 0 → 「確認した」で 1。行は操作「最大流量の確認」(ファイル・備考付き)。取り消すと 0。
+        var (s, ledger, _, logs, _) = NewSession(new DateTime(2026, 12, 1, 17, 0, 0), []);
+        var undo = As100201PanelCommand.Parse("UNDO");
+        Check(s.MaxFlowCheckLine() == "MAXFLOWCHECK:0" && s.HandleCommand(As100201PanelCommand.Parse("ACT:MAXFLOW:DONE")) == "ACK:ACT:MAXFLOW:DONE" &&
+            ledger.Rows.Count == 0, "max flow command writes nothing by itself");
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK"));
+        // ①の直後(直前の記録が操作)は読む測定が無い。
+        Check(s.MaxFlowRefusal(measuring: false) == As100201LearningSession.NakMaxFlowNotMeasured && s.MaxFlowRefusal(measuring: true) is null &&
+            s.JudgeRefusal(measuring: false) == As100201LearningSession.NakNotMeasuring, "max flow refusal after operation");
+        s.MeasurementStopped("PC（位相2）・CR（位相2）", "PC2+CR2", "72/250", As100201LearningSession.StopByMaxFlowChecked);
+        // 止めた直後(保存前)は少し待ってもらう。
+        Check(s.MaxFlowRefusal(false)!.StartsWith("波形を保存しています", StringComparison.Ordinal) && s.StoppedMeasurementXdt is null, "refused while saving");
+        s.MeasurementCompleted("PC（位相2）・CR（位相2）", "PC2+CR2", "72/250");
+        string saved = s.LastSavedXdtPath!;
+        Check(s.StoppedMeasurementXdt == saved && s.MaxFlowRefusal(false) is null && s.JudgeRefusal(false) is null, "stopped measurement can be read");
+        int operations = s.OperationCount;
+        Check(s.RecordMaxFlowCheck(saved, high.LedgerNote()) is null && s.MaxFlowChecked && s.MaxFlowCheckLine() == "MAXFLOWCHECK:1" &&
+            ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Operation, Operation: "最大流量の確認" } &&
+            ledger.Rows[^1].File == As100201LearningSession.LedgerFileText(saved) && ledger.Rows[^1].Note == high.LedgerNote() &&
+            s.OperationCount == operations + 1 && logs.Any(l => l.Contains("最大流量の確認が済みました")), "max flow row: " + ledger.Rows[^1].Note);
+        // 直前の記録が操作になったので、もう止めた測定は読まない。
+        Check(s.StoppedMeasurementXdt is null && s.JudgeRefusal(false) == As100201LearningSession.NakNotMeasuring, "no stopped measurement after the max flow row");
+        Check(As100201PanelProtocol.Last(s.UndoTarget).EndsWith(" 最大流量の確認"), "max flow LAST: " + As100201PanelProtocol.Last(s.UndoTarget));
+        Check(s.HandleCommand(undo) == "ACK:UNDO" && !s.MaxFlowChecked && s.NozzleChecksDone && s.StoppedMeasurementXdt is null, "undo max flow row");
+        Check(s.RecordMaxFlowCheck(saved, high.LedgerNote()) is null && s.MaxFlowChecked, "max flow again");
+        // 減磁・着磁・スペーサーで①も②も最初から。取り消せば両方戻る。ノズルを触っても②は済んだまま。
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:FULL")) == "ACK:ACT:DEMAG:FULL" && !s.MaxFlowChecked && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "demag resets max flow");
+        Check(s.HandleCommand(undo) == "ACK:UNDO" && s.MaxFlowChecked && s.NozzleChecksDone, "undo demag restores max flow");
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:R:DOWN:0.450:NA")) == "ACK:ACT:SPACER:R:DOWN:0.450:NA" && !s.MaxFlowChecked, "spacer resets max flow");
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK"));
+        s.MeasurementStopped("PC・CR", "PC+CR", "350/250", As100201LearningSession.StopByMaxFlowChecked);
+        s.MeasurementCompleted("PC・CR", "PC+CR", "350/250");
+        Check(s.RecordMaxFlowCheck(s.LastSavedXdtPath!, low.LedgerNote()) is null && s.MaxFlowChecked, "max flow after spacer");
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:START"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:DONE"));
+        Check(s.MaxFlowChecked, "nozzle keeps max flow");
+        // 番号を決め直す・完了で最初から。
+        Check(s.SelectSerial("SN001", s.FindSerial("SN001")) && !s.MaxFlowChecked, "serial select resets max flow");
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK"));
+        s.MeasurementStopped("PC", "PC", "350", As100201LearningSession.StopByPanelStop);
+        s.MeasurementCompleted("PC", "PC", "350");
+        Check(s.RecordMaxFlowCheck(s.LastSavedXdtPath!, pcOnly.LedgerNote()) is null && s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE" &&
+            !s.MaxFlowChecked && s.MaxFlowCheckLine() == "MAXFLOWCHECK:0", "done resets max flow");
+        Check(s.RecordMaxFlowCheck(saved, "x")!.StartsWith("NAK:", StringComparison.Ordinal), "max flow refused without serial");
+        // 判定: 測定停止で止めた測定は、直前の記録のままなら測っていなくても読める(人の要望)。判定の行のあとでも読める。
+        var (j, _, _, _, _) = NewSession(new DateTime(2026, 12, 1, 17, 30, 0), []);
+        j.MeasurementStopped("PC", "PC", "350", As100201LearningSession.StopByPanelStop);
+        j.MeasurementCompleted("PC", "PC", "350");
+        Check(j.JudgeRefusal(false) is null && j.RecordJudgement(j.StoppedMeasurementXdt!, "x") && j.JudgeRefusal(false) is null, "judge stopped measurement");
+        Check(j.HandleCommand(undo) == "ACK:UNDO" && j.JudgeRefusal(false) == As100201LearningSession.NakNotMeasuring, "undone measurement is not judged");
+        Pass("max flow check (v14): ACT:MAXFLOW:DONE, MAXFLOWCHECK:, high / match / low by the average at +-30 mA (provisional ranges), panel line and ledger note; " +
+            "row (operation 最大流量の確認 with file), undo, reset with demag / mag / spacer and restore on undo, kept after nozzle, reset on serial / done; " +
+            "judge and max flow read the stopped measurement while it is the last record (not while saving, not after an operation)");
     }
 
     private sealed class FakeLedger : IAs100201LearningLedger
@@ -870,7 +972,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:13";
+        public string HelloReply = "AS100201_PANEL_READY:14";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -947,7 +1049,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:13";
+        link.HelloReply = "AS100201_PANEL_READY:14";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }

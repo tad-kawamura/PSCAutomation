@@ -30,6 +30,9 @@ internal sealed class As100201LearningSession
     // 取り消したのがその行なら、その側は確かめていないに戻す。あとから同じ側を触り直した行を取り消しても戻さない
     // (両方済んだあとにノズルを触っても、確認の画面には戻さない。人の決定)。
     private As100201UndoTarget? _nozzleCheckedP, _nozzleCheckedR;
+    // 版 14(2026-12-01、人の要望と決定): ノズルの確認(①)のあとに最大流量の確認(②)。「確認した」の行を覚える。
+    // ①と同じく、着磁・減磁・スペーサーを記録したとき・番号を決めたとき・完了で消す。取り消したのがその行なら済んでいないに戻す。
+    private As100201UndoTarget? _maxFlowChecked;
 
     private sealed record PendingWrite(string Description, Action Write);
 
@@ -50,6 +53,8 @@ internal sealed class As100201LearningSession
     public const string StopByCapture = "取り込み異常";
     // 判定ボタン(版 13)。
     public const string StopByJudge = "判定";
+    // 最大流量の確認の「確認した」(版 14)。
+    public const string StopByMaxFlowChecked = "確認した";
     public const string NakNotMeasuring = "測っていません（PC / CR を押して測ってから判定してください）";
     // 番号が空の間にパネルの操作・完了・取消が届いたときの返事(Tab5 の下の帯に出る)。
     // Tab5 は「（」の前を大きく、括弧の中を下の行に出す(版 7、2026-11-27 人の指摘: 押したボタンより、番号が無いから操作できないと伝える)。
@@ -103,6 +108,10 @@ internal sealed class As100201LearningSession
     public bool NozzleChecksDone => NozzleCheckedP && NozzleCheckedR;
     // Tab5 へ知らせる行(NOZZLECHECK:)。
     public string NozzleCheckLine() => As100201PanelProtocol.NozzleCheck(NozzleCheckedP, NozzleCheckedR);
+    // 今の番号の最大流量の確認(②)が済んだか(版 14)。番号が無いときは false。
+    public bool MaxFlowChecked => SerialNumber is not null && _maxFlowChecked is not null;
+    // Tab5 へ知らせる行(MAXFLOWCHECK:)。
+    public string MaxFlowCheckLine() => As100201PanelProtocol.MaxFlowCheck(MaxFlowChecked);
 
     public string StateText => Blocked
         ? $"保存できず停止中：{BlockReason}"
@@ -243,6 +252,7 @@ internal sealed class As100201LearningSession
         _undoable = null;
         _nozzleStart = null;
         _nozzleCheckedP = _nozzleCheckedR = null;   // 版 10: 番号を決めたら(続きでも)ノズルの確認から
+        _maxFlowChecked = null;                     // 版 14: 最大流量の確認も
         if (previousUnfinished) Log?.Invoke($"{previous} は完了せずに次の番号へ切り替えました。");
         Log?.Invoke(history is null
             ? $"シリアル番号 {serial} を記録します（新規）。"
@@ -358,13 +368,47 @@ internal sealed class As100201LearningSession
     // 最後に保存できた xdt(判定ボタンで読む。版 13)。呼び出し側が判定の前に null にして、保存されたかを見る。
     public string? LastSavedXdtPath { get; set; }
 
-    // 判定ボタンを断る理由(版 13)。番号が無い・保存を止めている・測っていないときは断る(前の測定を、そのあとの操作のあとに
-    // 判定してしまわないため。AI の仮決め)。断らないときは null。
-    public string? JudgeRefusal(bool measuring) =>
+    // 判定ボタンを断る理由(版 13)。番号が無い・保存を止めている・読む測定が無いときは断る。断らないときは null。
+    // 版 14(2026-12-01、人の要望「測定停止の波形も判定したい」): 測っていなくても、直前の記録が止めた測定で、その xdt を
+    // 保存し終えていれば、それを読む(StoppedMeasurementXdt)。直前の記録が操作なら断る(前の測定を、そのあとの操作のあとに
+    // 判定してしまわないため)。保存がまだなら、少し待ってもらう。
+    public string? JudgeRefusal(bool measuring) => ReadRefusal(measuring, NakNotMeasuring);
+
+    // 最大流量の確認の「確認した」を断る理由(版 14)。判定と同じ決まり。
+    public string? MaxFlowRefusal(bool measuring) => ReadRefusal(measuring, NakMaxFlowNotMeasured);
+    public const string NakMaxFlowNotMeasured = "測っていません（PC と CR を続けて測ってから「確認した」を押してください）";
+
+    private string? ReadRefusal(bool measuring, string notMeasured) =>
         SerialNumber is null ? NakNoSerial
         : Blocked ? "保存できるまで記録を止めています。再試行してください"
-        : !measuring ? NakNotMeasuring
+        : measuring ? null
+        : _armedXdtPath is not null && UndoTarget is { IsMeasurement: true } ? "波形を保存しています（少し待ってから押し直してください）"
+        : StoppedMeasurementXdt is null ? notMeasured
         : null;
+
+    // 直前の記録が止めた測定で、その xdt を保存し終えていれば、その xdt(版 14)。それ以外は null。
+    public string? StoppedMeasurementXdt =>
+        UndoTarget is { IsMeasurement: true } target && LastSavedXdtPath is string path && LedgerFileText(path) == target.Row.File
+            ? path : null;
+
+    // 最大流量の確認の「確認した」(版 14)。読んだ結果(note)を備考に書いた操作「最大流量の確認」の行を足し、②を済んだにする。
+    // xdt は「ファイル」列に書く(判定の行と同じ)。書けなければ止めて NAK の行を返す。書けたら null。
+    public string? RecordMaxFlowCheck(string xdtPath, string note)
+    {
+        var command = new As100201PanelCommand("ACT:MAXFLOW:DONE", As100201PanelCommandKind.Operation, As100201Operation.MaxFlow, "", "")
+        {
+            PhaseButton = ""
+        };
+        string? refusal = SerialNumber is null ? As100201PanelProtocol.Nak(NakNoSerial)
+            : Blocked ? As100201PanelProtocol.Nak("保存できるまで記録を止めています。再試行してください")
+            : null;
+        if (refusal is not null) return refusal;
+        string reply = RecordOperation(command, note, LedgerFileText(xdtPath));
+        if (!reply.StartsWith("ACK:", StringComparison.Ordinal)) return reply;
+        _maxFlowChecked = _undoable;
+        Log?.Invoke($"{SerialNumber} の最大流量の確認が済みました（Tab5 で着磁・減磁・スペーサーに進めます）。");
+        return null;
+    }
 
     // 判定の行(版 13)。測定の行(停止のきっかけ「判定」)のあとに書く。個体の数え方・「直前の測定なし」・取消の対象は変えない
     // (判定は記録を変えないため)。書けなければ止めて false。
@@ -395,7 +439,8 @@ internal sealed class As100201LearningSession
     public string HandleCommand(As100201PanelCommand command)
     {
         if (command.Kind is As100201PanelCommandKind.Phase or As100201PanelCommandKind.Valve or
-            As100201PanelCommandKind.Remeasure or As100201PanelCommandKind.Stop or As100201PanelCommandKind.Judge) return As100201PanelProtocol.Ack(command);
+            As100201PanelCommandKind.Remeasure or As100201PanelCommandKind.Stop or As100201PanelCommandKind.Judge or
+            As100201PanelCommandKind.MaxFlowCheck) return As100201PanelProtocol.Ack(command);
         if (Blocked)
         {
             Log?.Invoke($"{command.DisplayName} を受信しましたが、保存できるまで記録を止めています（{BlockReason}）。");
@@ -449,9 +494,11 @@ internal sealed class As100201LearningSession
         return As100201PanelProtocol.Ack(command);
     }
 
-    private string RecordOperation(As100201PanelCommand command)
+    // firstNote / file: 最大流量の確認(版 14)の備考の先頭(読んだ結果)と、読んだ xdt。ほかの操作は空。
+    private string RecordOperation(As100201PanelCommand command, string firstNote = "", string file = "")
     {
         var notes = new List<string>();
+        if (firstNote.Length > 0) notes.Add(firstNote);
         // 版 6: ノズルの段階(合わせ始め / 合わせた)を備考の先頭に書く。かかった時間は 2 行の日時の差で、画面には出さない。
         if (command.NozzleStepText.Length > 0) notes.Add(command.NozzleStepText);
         // 「見ただけ」(版 9)も「合わせた」と同じく、合わせている状態を終える(取り消すと合わせている状態に戻る)。
@@ -474,6 +521,7 @@ internal sealed class As100201LearningSession
             Direction = command.Direction,
             Degree = command.Degree,
             Thickness = command.Thickness,
+            File = file,
             Note = string.Join("、", notes)
         };
         if (!TryWrite("操作の行", row, out string nak))
@@ -516,9 +564,11 @@ internal sealed class As100201LearningSession
     private void ResetNozzleChecksForDemag(string operationText)
     {
         if (_undoable is not As100201UndoTarget demag) return;
-        _undoable = demag with { NozzleChecksBefore = (_nozzleCheckedP, _nozzleCheckedR) };
+        // 版 14: 最大流量の確認(②)も最初からにし、取り消したら戻す。
+        _undoable = demag with { NozzleChecksBefore = (_nozzleCheckedP, _nozzleCheckedR), MaxFlowCheckBefore = _maxFlowChecked };
         bool hadChecks = _nozzleCheckedP is not null || _nozzleCheckedR is not null;
         _nozzleCheckedP = _nozzleCheckedR = null;
+        _maxFlowChecked = null;
         if (hadChecks) Log?.Invoke($"{operationText} を記録したので、ノズルの確認を最初からにしました（Tab5 はノズルの確認の画面に戻ります）。");
     }
 
@@ -565,6 +615,7 @@ internal sealed class As100201LearningSession
         _lastEventIsMeasurement = false;
         _undoable = null;
         _nozzleCheckedP = _nozzleCheckedR = null;   // 版 10
+        _maxFlowChecked = null;                     // 版 14
         Log?.Invoke($"完了を記録：{SerialNumber}（{row.Note}）。次の個体のシリアル番号を PC の画面で入れてください。");
         // 完了したら番号を空にする。次の個体の番号を入れるまで測定・操作を受け付けない(2026-11-26 人の決定)。
         SerialNumber = null;
@@ -616,9 +667,15 @@ internal sealed class As100201LearningSession
         {
             _nozzleCheckedP = checkedP;
             _nozzleCheckedR = checkedR;
-            if (NozzleChecksDone) Log?.Invoke("減磁を取り消したので、ノズルの確認は済んだに戻しました。");
+            _maxFlowChecked = target.MaxFlowCheckBefore;   // 版 14
+            if (NozzleChecksDone) Log?.Invoke($"{target.Row.Operation}を取り消したので、ノズルの確認{(MaxFlowChecked ? "・最大流量の確認" : "")}は済んだに戻しました。");
         }
         ForgetNozzleCheck(target);
+        if (ReferenceEquals(target, _maxFlowChecked))
+        {
+            _maxFlowChecked = null;
+            Log?.Invoke("最大流量の確認を取り消しました（Tab5 は最大流量の確認の画面に戻ります）。");
+        }
         return As100201PanelProtocol.Ack(command);
     }
 
@@ -722,6 +779,8 @@ internal sealed record As100201UndoTarget(As100201LedgerRow Row, bool Measuremen
     public As100201UndoTarget? ReopensNozzle { get; init; }
     // 減磁の行(版 11)で、記録する前のノズルの確認(P 側・R 側を確かめた行)。取り消したらこれに戻す。減磁以外は null。
     public (As100201UndoTarget? P, As100201UndoTarget? R)? NozzleChecksBefore { get; init; }
+    // 同じく、記録する前の最大流量の確認(「確認した」の行。版 14)。NozzleChecksBefore があるときだけ使う。
+    public As100201UndoTarget? MaxFlowCheckBefore { get; init; }
 
     // パネルの確認とログに出す説明。測定は「10:15:03 PC（2回押し）」、操作は「10:15:03 ノズル P（近づける）」。
     public string Description

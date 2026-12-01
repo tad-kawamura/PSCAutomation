@@ -64,7 +64,8 @@ internal sealed record As100201JudgeResult(As100201JudgeItem PcRise, As100201Jud
         Item(PcRise), Item(PcRated), Item(CrRise), Item(CrRated), Clean(PcRangeText), Clean(CrRangeText));
 
     private static string Item(As100201JudgeItem item) => item.MarkCode + "|" + Clean(item.Text);
-    private static string Clean(string text) => text.Replace(";", "、").Replace("|", "/").Replace("\n", " ").Replace("\r", "");
+    // Tab5 へ送る文から、区切りに使う ; と | と改行を除く(最大流量の確認の行でも使う。版 14)。
+    internal static string Clean(string text) => text.Replace(";", "、").Replace("|", "/").Replace("\n", " ").Replace("\r", "");
 
     // 台帳の備考(人の決定: 値と〇×も書く)。
     public string LedgerNote() =>
@@ -72,6 +73,55 @@ internal sealed record As100201JudgeResult(As100201JudgeItem PcRise, As100201Jud
 
     // 判定できた項目が 1 つも無い。
     public bool Empty => new[] { PcRise, PcRated, CrRise, CrRated }.All(i => i.Mark == As100201JudgeMark.None);
+}
+
+// 最大流量の確認(画面②、版 14、2026-12-01 人の要望と決定。SPEC_調整操作の記録.md「版 14 の変更」)の「合う」の範囲。
+// **暫定**(人の決定)。調整を重ねて見直すので、変わったらここを直す。±30 mA の流量の読み方は判定(As100201JudgeSettings)と同じ。
+internal sealed record As100201MaxFlowSettings
+{
+    public double PcMatchMin { get; init; } = 3.5;
+    public double PcMatchMax { get; init; } = 3.9;
+    public double CrMatchMin { get; init; } = 4.6;
+    public double CrMatchMax { get; init; } = 5.9;
+}
+
+// 最大流量の高い・合う・低い(版 14)。None は読めなかった(測っていない・30 mA まで届いていない・流量なし)。
+internal enum As100201FlowLevel { High, Match, Low, None }
+
+// PC か CR の 1 つ分。Text は値(例「3.66 / 3.70 L/min（平均 3.68）」)か、読めなかった理由。
+internal sealed record As100201MaxFlowItem(As100201FlowLevel Level, string Text)
+{
+    public string LevelText => Level switch
+    {
+        As100201FlowLevel.High => "高い",
+        As100201FlowLevel.Match => "合う",
+        As100201FlowLevel.Low => "低い",
+        _ => "―"
+    };
+    public char LevelCode => Level switch
+    {
+        As100201FlowLevel.High => 'H',
+        As100201FlowLevel.Match => 'M',
+        As100201FlowLevel.Low => 'L',
+        _ => 'N'
+    };
+    public string Describe() => Level == As100201FlowLevel.None ? $"―（{Text}）" : $"{Text} {LevelText}";
+}
+
+internal sealed record As100201MaxFlowResult(As100201MaxFlowItem Pc, As100201MaxFlowItem Cr, As100201MaxFlowSettings Settings, double RatedCurrent)
+{
+    public const string PanelPrefix = "MAXFLOW:";
+
+    public string RangeText => string.Create(CultureInfo.InvariantCulture,
+        $"合う範囲（暫定） PC {Settings.PcMatchMin}〜{Settings.PcMatchMax}L/min（+{RatedCurrent}mA）・CR {Settings.CrMatchMin}〜{Settings.CrMatchMax}L/min（-{RatedCurrent}mA）");
+
+    // Tab5 へ送る行(版 14)。MAXFLOW:<PC>;<CR>;<合う範囲>。項目は <H|M|L|N>|<文>(H 高い・M 合う・L 低い・N 読めなかった)。
+    public string PanelLine() => PanelPrefix + string.Join(";", Item(Pc), Item(Cr), As100201JudgeResult.Clean(RangeText));
+
+    private static string Item(As100201MaxFlowItem item) => item.LevelCode + "|" + As100201JudgeResult.Clean(item.Text);
+
+    // 台帳の備考(操作「最大流量の確認」の行)。
+    public string LedgerNote() => $"確認した、PC {Pc.Describe()}、CR {Cr.Describe()}";
 }
 
 // 1 本の xdt の中の区間(版 8 から PC と CR が混ざる)。Start は xdt の何点目から(0 始まり。台帳の「押した」行の点数)。
@@ -91,10 +141,23 @@ internal static class As100201Judgement
     // 保存した xdt を読んで判定する。
     public static As100201JudgeResult JudgeXdt(string path, IReadOnlyList<As100201JudgeSegment> segments, As100201JudgeSettings settings)
     {
+        var (current, flow, interval) = LoadXdt(path);
+        return Judge(current, flow, interval, segments, settings);
+    }
+
+    // 保存した xdt を読んで、最大流量を確かめる(版 14)。
+    public static As100201MaxFlowResult CheckMaxFlowXdt(string path, IReadOnlyList<As100201JudgeSegment> segments,
+        As100201JudgeSettings settings, As100201MaxFlowSettings maxFlow)
+    {
+        var (current, flow, interval) = LoadXdt(path);
+        return CheckMaxFlow(current, flow, interval, segments, settings, maxFlow);
+    }
+
+    private static (IReadOnlyList<double> Current, IReadOnlyList<double> Flow, double Interval) LoadXdt(string path)
+    {
         var file = PSCAutomation.Wrappers.LoggerFiles.XdtFile.Load(path);
         double interval = file.SampleInterval?.TotalSeconds is double seconds && seconds > 0 ? seconds : 0.01;
-        return Judge(file.GetChannel(CurrentChannel).ReadProcessedValues(), file.GetChannel(FlowChannel).ReadProcessedValues(),
-            interval, segments, settings);
+        return (file.GetChannel(CurrentChannel).ReadProcessedValues(), file.GetChannel(FlowChannel).ReadProcessedValues(), interval);
     }
 
     // 区間の書き方(確かめる道具用): 「P0,C742」「PD0」のように、P(PC)/ C(CR)、DC なら D、xdt の何点目から。
@@ -109,6 +172,42 @@ internal static class As100201Judgement
     public static As100201JudgeResult Judge(IReadOnlyList<double> current, IReadOnlyList<double> flow, double intervalSeconds,
         IReadOnlyList<As100201JudgeSegment> segments, As100201JudgeSettings settings)
     {
+        var ranges = BuildRanges(current, flow, intervalSeconds, segments, settings);
+        As100201JudgeItem Rise(bool pc) => JudgeRise(current, flow, ranges.Where(r => r.Pc == pc && !r.Dc).Select(r => (r.From, r.To)).ToList(),
+            ranges.Any(r => r.Pc == pc), pc, settings);
+        As100201JudgeItem Rated(bool pc) => JudgeRated(current, flow, ranges.Where(r => r.Pc == pc).Select(r => (r.Dc, r.From, r.To)).ToList(),
+            pc, intervalSeconds, settings);
+        return new As100201JudgeResult(Rise(true), Rated(true), Rise(false), Rated(false), settings);
+    }
+
+    // 最大流量の確認(版 14): PC は +30 mA、CR は −30 mA を通るときの流量(判定の定格流量と同じ読み方)を、
+    // 「合う」の範囲(暫定)と比べて高い・合う・低いにする。行きと帰りの 2 回通れば、その平均で決める(AI の仮決め)。
+    public static As100201MaxFlowResult CheckMaxFlow(IReadOnlyList<double> current, IReadOnlyList<double> flow, double intervalSeconds,
+        IReadOnlyList<As100201JudgeSegment> segments, As100201JudgeSettings settings, As100201MaxFlowSettings maxFlow)
+    {
+        var ranges = BuildRanges(current, flow, intervalSeconds, segments, settings);
+        As100201MaxFlowItem Side(bool pc)
+        {
+            var (values, reason) = RatedValues(current, flow, ranges.Where(r => r.Pc == pc).Select(r => (r.Dc, r.From, r.To)).ToList(),
+                pc, intervalSeconds, settings);
+            if (reason is not null) return new(As100201FlowLevel.None, reason);
+            double average = values.Average();
+            double min = pc ? maxFlow.PcMatchMin : maxFlow.CrMatchMin, max = pc ? maxFlow.PcMatchMax : maxFlow.CrMatchMax;
+            var level = average > max ? As100201FlowLevel.High : average < min ? As100201FlowLevel.Low : As100201FlowLevel.Match;
+            string text = ValuesText(values) +
+                (values.Count > 1 ? "（平均 " + average.ToString("0.00", CultureInfo.InvariantCulture) + "）" : "");
+            return new(level, text);
+        }
+        return new As100201MaxFlowResult(Side(true), Side(false), maxFlow, settings.RatedCurrent);
+    }
+
+    private static string ValuesText(List<double> values) =>
+        string.Join(" / ", values.Select(v => v.ToString("0.00", CultureInfo.InvariantCulture))) + " L/min";
+
+    // 押した区間ごとの xdt の範囲(測り始めの SkipSeconds は読まない)。
+    private static List<(bool Pc, bool Dc, int From, int To)> BuildRanges(IReadOnlyList<double> current, IReadOnlyList<double> flow,
+        double intervalSeconds, IReadOnlyList<As100201JudgeSegment> segments, As100201JudgeSettings settings)
+    {
         int count = Math.Min(current.Count, flow.Count);
         int skip = (int)Math.Ceiling(settings.SkipSeconds / intervalSeconds);
         var ordered = segments.OrderBy(s => s.Start).ToList();
@@ -120,18 +219,25 @@ internal static class As100201Judgement
             from = Math.Max(from, skip);
             if (to - from >= 2) ranges.Add((ordered[k].Pc, ordered[k].Dc, from, to));
         }
-        As100201JudgeItem Rise(bool pc) => JudgeRise(current, flow, ranges.Where(r => r.Pc == pc && !r.Dc).Select(r => (r.From, r.To)).ToList(),
-            ranges.Any(r => r.Pc == pc), pc, settings);
-        As100201JudgeItem Rated(bool pc) => JudgeRated(current, flow, ranges.Where(r => r.Pc == pc).Select(r => (r.Dc, r.From, r.To)).ToList(),
-            pc, intervalSeconds, settings);
-        return new As100201JudgeResult(Rise(true), Rated(true), Rise(false), Rated(false), settings);
+        return ranges;
     }
 
     // 定格流量: その側の区間で ±30 mA を通る所(行き・帰り)の流量。DC は区間の流量の平均。
     private static As100201JudgeItem JudgeRated(IReadOnlyList<double> current, IReadOnlyList<double> flow,
         List<(bool Dc, int From, int To)> ranges, bool pc, double interval, As100201JudgeSettings s)
     {
-        if (ranges.Count == 0) return new(As100201JudgeMark.None, NotMeasured);
+        var (values, reason) = RatedValues(current, flow, ranges, pc, interval, s);
+        if (reason is not null) return new(As100201JudgeMark.None, reason);
+        double min = pc ? s.PcRatedMin : s.CrRatedMin, max = pc ? s.PcRatedMax : s.CrRatedMax;
+        bool pass = values.All(v => v >= min && v <= max);
+        return new(pass ? As100201JudgeMark.Pass : As100201JudgeMark.Fail, ValuesText(values));
+    }
+
+    // その側で ±30 mA を通る所の流量(判定の定格流量・最大流量の確認で共通)。読めなければ理由(測っていない・届いていない・流量なし)。
+    private static (List<double> Values, string? Reason) RatedValues(IReadOnlyList<double> current, IReadOnlyList<double> flow,
+        List<(bool Dc, int From, int To)> ranges, bool pc, double interval, As100201JudgeSettings s)
+    {
+        if (ranges.Count == 0) return ([], NotMeasured);
         double sign = pc ? 1 : -1;
         double target = sign * s.RatedCurrent;
         var values = new List<double>();
@@ -165,12 +271,9 @@ internal static class As100201Judgement
             }
             values.AddRange(events.Select(e => e.Flow));
         }
-        if (values.Count == 0) return new(As100201JudgeMark.None, NotReached);
-        if (values.All(v => v < s.NoFlowLimit)) return new(As100201JudgeMark.None, NoFlow);
-        double min = pc ? s.PcRatedMin : s.CrRatedMin, max = pc ? s.PcRatedMax : s.CrRatedMax;
-        bool pass = values.All(v => v >= min && v <= max);
-        string text = string.Join(" / ", values.Select(v => v.ToString("0.00", CultureInfo.InvariantCulture))) + " L/min";
-        return new(pass ? As100201JudgeMark.Pass : As100201JudgeMark.Fail, text);
+        if (values.Count == 0) return (values, NotReached);
+        if (values.All(v => v < s.NoFlowLimit)) return (values, NoFlow);
+        return (values, null);
     }
 
     // 立ち上がり: PC は電流が上がっていく所、CR は下がっていく所で、流量がしきい値を超えた点の 6 点前の電流(符号はそのまま)。

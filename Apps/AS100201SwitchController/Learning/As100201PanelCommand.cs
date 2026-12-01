@@ -22,7 +22,11 @@ internal enum As100201PanelCommandKind
     // 版 11: ちょんちょんの画面の「戻る」(ACT:DEMAG:TAP:CANCEL)も同じ扱い(Operation は Demagnetize)
     NozzleCancel,
     // 「判定」(版 13、2026-12-01 人の要望。1 画面目)。測っていれば止めて保存し、WF1973 の出力も止めて、その xdt で簡易判定する
-    Judge
+    // 版 14: 測っていなくても、直前の記録が止めた測定なら、その xdt で判定する(人の要望「測定停止の波形も判定したい」)
+    Judge,
+    // 最大流量の確認の「確認した」(版 14、画面②。ACT:MAXFLOW:DONE)。判定と同じく xdt を用意して ±30 mA の流量を読み、
+    // 高い・合う・低いを出して、操作「最大流量の確認」の行を書く(行は PC が読んだあとに書く。ここでは書かない)
+    MaxFlowCheck
 }
 
 internal enum As100201Operation
@@ -32,7 +36,9 @@ internal enum As100201Operation
     NozzleP,
     NozzleR,
     SpacerP,
-    SpacerR
+    SpacerR,
+    // 最大流量の確認(版 14)。バルブは動かしていない(ノズルの「見ただけ」と同じく、確かめたことを操作の行に残す)
+    MaxFlow
 }
 
 // ノズルの立ち上がりを合わせる作業の段階(版 6、2026-11-26 承認)。ノズル以外は None。
@@ -54,6 +60,7 @@ internal enum As100201NozzleStep
 //   PHASE:PC1|PC2|PC3|CR1|CR2|CR3(位相3 は版 8) / VALVE / REMEASURE / STOP / ACT:NOZZLE:P|R:CANCEL
 //   ACT:DEMAG:TAP:START|DONE|CANCEL(版 11。ちょんちょんの合わせ始め・合わせた・戻る)
 //   JUDGE(版 13。判定ボタン)
+//   ACT:MAXFLOW:DONE(版 14。最大流量の確認の「確認した」。:MOVED は付かない)
 // 版 3(2026-11-13、人の指示): スペーサーは向きのあとに厚さ(箱の表示、mm。例 0.450)と、表示との差(μm。例 +2 / -1 / 0、
 // 測っていなければ NA)を選ぶ。台帳に書く言葉(操作・方向・程度・厚さ)はここで決める。スペーサーの差は「程度」の列に書く。
 // 版 5(2026-11-26、人の決定): 操作の行(ACT:、戻るを除く)の後ろに :MOVED(測定中に動かした)が付くことがある。
@@ -100,6 +107,7 @@ internal readonly record struct As100201PanelCommand(
         As100201Operation.NozzleR => "ノズル R",
         As100201Operation.SpacerP => "スペーサー P",
         As100201Operation.SpacerR => "スペーサー R",
+        As100201Operation.MaxFlow => "最大流量の確認",
         _ => ""
     };
 
@@ -140,6 +148,7 @@ internal readonly record struct As100201PanelCommand(
                 case As100201PanelCommandKind.Remeasure: return "測り直す";
                 case As100201PanelCommandKind.Stop: return "測定停止";
                 case As100201PanelCommandKind.Judge: return "判定";
+                case As100201PanelCommandKind.MaxFlowCheck: return "最大流量を確認した";
                 case As100201PanelCommandKind.NozzleCancel:
                     return Operation == As100201Operation.Demagnetize ? $"{OperationText}（{Degree}・戻る）" : OperationText + " 側（戻る）";
             }
@@ -187,6 +196,12 @@ internal readonly record struct As100201PanelCommand(
             string button = line["PHASE:".Length..];
             if (!PhaseButtons.Contains(button)) return false;
             result = new(line, As100201PanelCommandKind.Phase, null, "", "") { PhaseButton = button };
+            return true;
+        }
+        if (line == "ACT:MAXFLOW:DONE")
+        {
+            // 版 14: 「測定中に動かした」の印は付かない(バルブを動かす操作ではないため)。
+            result = new(line, As100201PanelCommandKind.MaxFlowCheck, As100201Operation.MaxFlow, "", "") { PhaseButton = "" };
             return true;
         }
         if (!line.StartsWith("ACT:", StringComparison.Ordinal)) return false;

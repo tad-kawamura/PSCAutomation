@@ -100,6 +100,8 @@ internal sealed partial class MainForm : Form
         else _panel.TrySend(_learning.LastLine());
         // ノズルの確認が済んだか(版 10)。同じ時に送る(番号を決めた・確かめた・取り消したときと、1 秒ごと)。
         _panel.TrySend(_learning.NozzleCheckLine());
+        // 最大流量の確認が済んだか(版 14)。同じ時に送る。
+        _panel.TrySend(_learning.MaxFlowCheckLine());
     }
 
     // 接続確認(版 6 からは Arduino を探さないので、ほかの確認と重ならない)。失敗理由を返す。
@@ -296,6 +298,9 @@ internal sealed partial class MainForm : Form
             case As100201PanelCommandKind.Judge:
                 HandlePanelJudge(command);
                 break;
+            case As100201PanelCommandKind.MaxFlowCheck:
+                HandlePanelMaxFlow(command);
+                break;
             case As100201PanelCommandKind.Stop:
                 _panel.TrySend(As100201PanelProtocol.Ack(command));
                 // 版 7 から学習モードの 1 画面目にもある(止めて保存し、1 画面目のまま。停止のきっかけ「Tab5 の測定停止」)。
@@ -384,53 +389,97 @@ internal sealed partial class MainForm : Form
 
     // 判定(版 13、2026-12-01 人の要望と回答。SPEC_調整操作の記録.md「版 13 の変更」)。測っていれば止めて保存し、
     // WF1973 の出力も止めて、保存した xdt で簡易判定する。結果は Tab5(JUDGE:)・ログ・台帳(判定の行)に出す。
-    private void HandlePanelJudge(As100201PanelCommand command)
+    private void HandlePanelJudge(As100201PanelCommand command) =>
+        ReadMeasurementForPanel(command, "判定", As100201LearningSession.StopByJudge, _learning?.JudgeRefusal(_measurementStarted),
+            "判定します", "判定できませんでした", async (learning, path, segments, cancel) =>
+            {
+                var result = await Task.Run(() => As100201Judgement.JudgeXdt(path, segments, JudgeSettings), cancel);
+                AppendLog($"判定（{As100201LearningSession.LedgerFileText(path)}）：{result.LedgerNote()}");
+                learning.RecordJudgement(path, result.LedgerNote());
+                _panel?.TrySend(result.PanelLine());
+            });
+
+    // 最大流量の確認の「合う」の範囲(暫定。版 14)。
+    private static readonly As100201MaxFlowSettings MaxFlowSettings = new();
+
+    // 最大流量の確認の「確認した」(画面②、版 14、2026-12-01 人の要望と決定。SPEC_調整操作の記録.md「版 14 の変更」)。
+    // 判定と同じく xdt を用意して PC は +30 mA、CR は −30 mA の流量を読み、高い・合う・低いを出す。台帳に操作「最大流量の確認」の
+    // 行を書いて②を済んだにし、Tab5 に MAXFLOWCHECK:1 と結果(MAXFLOW:)を送る。読めなければ記録せず、Tab5 は②のまま。
+    private void HandlePanelMaxFlow(As100201PanelCommand command) =>
+        ReadMeasurementForPanel(command, "最大流量の確認", As100201LearningSession.StopByMaxFlowChecked, _learning?.MaxFlowRefusal(_measurementStarted),
+            "最大流量を読みます", "最大流量を確かめられませんでした", async (learning, path, segments, cancel) =>
+            {
+                var result = await Task.Run(() => As100201Judgement.CheckMaxFlowXdt(path, segments, JudgeSettings, MaxFlowSettings), cancel);
+                AppendLog($"最大流量の確認（{As100201LearningSession.LedgerFileText(path)}）：{result.LedgerNote()}");
+                if (learning.RecordMaxFlowCheck(path, result.LedgerNote()) is string nak)
+                {
+                    _panel?.TrySend(As100201PanelProtocol.Message('E', "最大流量の確認を記録できませんでした：" + nak[(nak.IndexOf(':') + 1)..]));
+                    return;
+                }
+                SendLastRecord();   // MAXFLOWCHECK:1 を先に(結果の画面を閉じたら操作の画面になるように)
+                _panel?.TrySend(result.PanelLine());
+            });
+
+    // 判定(版 13)と最大流量の確認(版 14)で読む xdt を用意して use に渡す。測っていれば止めて保存し(WF1973 の出力も止める)、
+    // 測っていなければ直前に止めた測定の xdt(版 14、2026-12-01 人の要望「測定停止の波形も判定したい」。それまでは断っていた)。
+    // 止めた測定でも WF1973 の出力は止める(判定のあとは操作に進むため。測っていたときと同じ)。
+    private void ReadMeasurementForPanel(As100201PanelCommand command, string name, string stopTrigger, string? refusal,
+        string purpose, string failure, Func<As100201LearningSession, string, List<As100201JudgeSegment>, CancellationToken, Task> use)
     {
         if (!IsLearningMode || _learning is null)
         {
-            AppendLog("通常モードでは判定しません。");
-            _panel!.TrySend(As100201PanelProtocol.Nak("通常モードでは判定しません"));
+            AppendLog($"通常モードでは{name}をしません。");
+            _panel!.TrySend(As100201PanelProtocol.Nak($"通常モードでは{name}をしません"));
             return;
         }
-        if (_learning.JudgeRefusal(_measurementStarted) is string refusal)
+        if (refusal is not null)
         {
-            AppendLog($"判定：{refusal}");
+            AppendLog($"{name}：{refusal}");
             _panel!.TrySend(As100201PanelProtocol.Nak(refusal));
             return;
         }
         _panel!.TrySend(As100201PanelProtocol.Ack(command));
+        bool measuring = _measurementStarted;
+        // 止めた測定のときも、区間は直前の測定のもの(次の測定を始めるまで消さない)。
         var segments = _measurementSegments.ToList();
         bool segmentsKnown = _measurementSegmentsKnown;
         var learning = _learning;
-        _ = RunPanelSequenceAsync("判定", async cancel =>
+        string? stoppedPath = measuring ? null : learning.StoppedMeasurementXdt;
+        _ = RunPanelSequenceAsync(name, async cancel =>
         {
-            learning.LastSavedXdtPath = null;
-            bool stopped = await StopAndWaitAsync(As100201LearningSession.StopByJudge, "判定", cancel,
-                purpose: "保存してから判定します", giveUp: "判定しませんでした", panelFailure: "判定できませんでした",
-                afterStop: () => StopWaveformOutput("判定"));
-            if (!stopped) return;
-            string? path = learning.LastSavedXdtPath;
+            string? path;
+            if (measuring)
+            {
+                learning.LastSavedXdtPath = null;
+                bool stopped = await StopAndWaitAsync(stopTrigger, name, cancel,
+                    purpose: "保存してから" + purpose, giveUp: failure, panelFailure: failure,
+                    afterStop: () => StopWaveformOutput(name));
+                if (!stopped) return;
+                path = learning.LastSavedXdtPath;
+            }
+            else
+            {
+                path = stoppedPath;
+                if (path is not null) AppendLog($"{name}：止めてある直前の測定（{As100201LearningSession.LedgerFileText(path)}）を読みます。");
+                StopWaveformOutput(name);
+            }
             string? problem = path is null || !File.Exists(path) ? "xdt を保存できなかったため"
                 : !segmentsKnown ? "測っている間に LOGGER の点数を読めず、PC と CR の区間を分けられないため"
                 : segments.Count == 0 ? "どの発振器のボタンで測ったか分からないため（PC の「測定開始（確認用）」で始めた測定など）"
                 : null;
             if (problem is not null)
             {
-                AppendLog($"判定：{problem}、判定できません。");
-                _panel?.TrySend(As100201PanelProtocol.Message('E', $"判定できませんでした：{problem}"));
+                AppendLog($"{name}：{problem}、読めません。");
+                _panel?.TrySend(As100201PanelProtocol.Message('E', $"{failure}：{problem}"));
                 return;
             }
-            As100201JudgeResult result;
-            try { result = await Task.Run(() => As100201Judgement.JudgeXdt(path!, segments, JudgeSettings), cancel); }
+            try { await use(learning, path!, segments, cancel); }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or KeyNotFoundException or InvalidOperationException)
             {
-                AppendLog($"判定：xdt を読めません（{ex.Message}）。");
-                _panel?.TrySend(As100201PanelProtocol.Message('E', "判定できませんでした：xdt を読めません"));
+                AppendLog($"{name}：xdt を読めません（{ex.Message}）。");
+                _panel?.TrySend(As100201PanelProtocol.Message('E', $"{failure}：xdt を読めません"));
                 return;
             }
-            AppendLog($"判定（{As100201LearningSession.LedgerFileText(path!)}）：{result.LedgerNote()}");
-            learning.RecordJudgement(path!, result.LedgerNote());
-            _panel?.TrySend(result.PanelLine());
             AfterLearningChange();
         });
     }

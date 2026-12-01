@@ -35,7 +35,11 @@ internal sealed class As100201PanelProtocol : IDisposable
     //   STATE: の測っている位相の所に DCP / DCN が入ることがある。
     // 版 13(2026-12-01): 1 画面目に判定ボタン(JUDGE)を足した。PC は止めて保存した xdt で簡易判定し、
     //   結果を JUDGE:<…>(As100201JudgeResult.PanelLine)で返す。Tab5 は結果の画面を出す。
-    public const int PanelVersion = 13;
+    // 版 14(2026-12-01): ノズルの確認(①)のあとに最大流量の確認(②)。PC は済んだかを MAXFLOWCHECK:<0|1> で知らせ、
+    //   Tab5 は①が両方済んで②が 0 の間、1 画面目の代わりに②を出す(画面の位置は HOME のまま)。「確認した」は ACT:MAXFLOW:DONE、
+    //   PC は読んだ結果を MAXFLOW:<…>(As100201MaxFlowResult.PanelLine)で返す。判定・確認したは、測っていなくても
+    //   直前の記録が止めた測定ならその xdt を読む(Tab5 は LAST:M のとき押せる)。
+    public const int PanelVersion = 14;
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null
@@ -97,6 +101,11 @@ internal sealed class As100201PanelProtocol : IDisposable
     // Tab5 は両方 1 になるまで、1 画面目に「ノズル P 側の確認」「ノズル R 側の確認」と取消だけを出す。LAST: と同じく 1 秒ごとに届く。
     public const string NozzleCheckPrefix = "NOZZLECHECK:";
     public static string NozzleCheck(bool p, bool r) => $"{NozzleCheckPrefix}{(p ? 1 : 0)}:{(r ? 1 : 0)}";
+
+    // 最大流量の確認(②)が済んだか(版 14、2026-12-01 人の要望と決定)。MAXFLOWCHECK:<0|1>。NOZZLECHECK: と同じ時に届く。返事は求めない。
+    // 着磁・減磁・スペーサー・番号を決めたとき・完了で 0 に戻る(ノズルの確認と同じ)。
+    public const string MaxFlowCheckPrefix = "MAXFLOWCHECK:";
+    public static string MaxFlowCheck(bool done) => MaxFlowCheckPrefix + (done ? 1 : 0);
 
     // 後から分かった知らせ(版 6。測り始められなかった、など)。MSG:E:<文>(異常)/ MSG:W:<文>(注意)/ MSG:I:<文>。
     public static string Message(char kind, string text) => $"MSG:{kind}:{text}";

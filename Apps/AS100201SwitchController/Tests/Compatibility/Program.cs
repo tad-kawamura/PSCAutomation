@@ -43,6 +43,18 @@ internal static class Program
             return 0;
         }
 
+        // 最大流量の確認(版 14)の計算を、保存済みの xdt で確かめる(2026-12-01)。区間の書き方は --judge と同じ。
+        //   AS100201.RegressionTests.exe --maxflow <xdt> <区間 例 P0,C742>
+        if (args.Length == 3 && args[0] == "--maxflow")
+        {
+            var result = As100201Judgement.CheckMaxFlowXdt(args[1], As100201Judgement.ParseSegments(args[2]),
+                new As100201JudgeSettings(), new As100201MaxFlowSettings());
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
+            Console.WriteLine(result.LedgerNote());
+            Console.WriteLine(result.PanelLine());
+            return 0;
+        }
+
         GeneratorChecks().GetAwaiter().GetResult();
         LoggerChecks();
         ProtocolAndLogChecks();
