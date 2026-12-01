@@ -68,6 +68,9 @@
 //   - 測っている間に発振器のボタンを押しても、PC は区切らずに位相だけ出し直す(1 画面目でも LOGGER の線が消えない。PC 側の変更)
 //   - シリアル番号が入っていない間(PC が LAST:X: で知らせている間)はボタンを出さず、画面いっぱいに
 //     「シリアル番号を入れてください」を出す(serialMissingShown)。番号が入ると 1 画面目に戻る
+//     2026-12-01 午後の直し(やり取りは変えないので版は 12 のまま): 合わせる画面(ノズル・ちょんちょん)でも案内を出し、
+//     案内を出す間はどの画面にいても 1 画面目に戻す(returnHomeWhileSerialMissing)。PC のアプリを開き直したとき
+//     案内が出ず、「戻る」のあと抜けられなくなったため
 //
 // 版 9(2026-12-01、人の要望): ノズルの画面に「見ただけ」(ノズルは動かしていない)を足す
 //   - 「合わせた」は動かしたという意味になる。確かめただけのときは「見ただけ」を押す(ACT:NOZZLE:P|R:CHECK)。
@@ -794,9 +797,22 @@ bool footerShown() {
 // (2026-12-01 人の指摘。押したあとに下の帯へ出る断りに気づくまで時間がかかった)。
 // 番号が無い間は PC が測定・操作・取消を全部断るので、ボタンを消しても困らない。PC が 1 秒ごとに送る LAST:X: で分かる
 // (PC とのやり取りは変えないので版は 7 のまま)。測っている間・通常モード・PC とつながっていない間は出さない。
+// 合わせる画面(ノズル・ちょんちょん)でも出す(2026-12-01 人の指摘。PC のアプリを開き直すと番号が空になり、合わせている
+// 途中も覚えていないのに、Tab5 が合わせる画面のままだと案内が出なかった)。出すときは loop() が 1 画面目に戻す。
 bool serialMissingShown() {
   return panelMode == 'L' && currentPath != PATH_NONE && lastRecordKnown && lastRecordKind == 'X' &&
-         measuringPhase < 0 && !pcMeasuring && !aligningScreen();
+         measuringPhase < 0 && !pcMeasuring;
+}
+
+// 番号が無い間は、どの画面にいても 1 画面目に戻す(2026-12-01 人の指摘)。案内の画面のまま操作の画面などに残ると、
+// PC に SELECT を送り続けて PC が「選択中」として番号を入れさせず、ボタンも無いので抜けられなかった(13:32 の行き詰まり)。
+// 画面が移ったあとで番号が空だと分かったとき(LAST: の受け取りの外で変わったとき)も拾えるよう、毎周回確かめる。
+void returnHomeWhileSerialMissing() {
+  if (!serialMissingShown() || screen == HOME) return;
+  screen = HOME;
+  movedMark = false;
+  pressedIndex = -1;
+  dirty = true;
 }
 
 // 版 11: 波形を見ながら合わせる画面(ノズル・ちょんちょん)。測定でき、暗くせず、「戻る」は合わせ始めを取り消す行を送る。
@@ -1461,6 +1477,7 @@ void loop() {
   readUsb();
   readWifi();
   if (currentPath == PATH_WIFI && !wifiClientAlive()) pathLost(PATH_WIFI);
+  returnHomeWhileSerialMissing();   // 画面の位置を送る前に戻す(PC に HOME が届くように)
   reportSelection(now);
 
   // 定期応答は今の道にだけ送る(PC はこれが 1 秒止まると操作を受け付けない)。
