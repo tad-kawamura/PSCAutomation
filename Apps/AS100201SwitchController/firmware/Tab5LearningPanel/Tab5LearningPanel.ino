@@ -97,6 +97,12 @@
 //     PC は WF1973 を振幅 0V・オフセット ±5V にする(位相のボタンを押せば三角波に戻る)。押し方・区切り方は位相のボタンと同じ
 //   - STATE: の測っている位相の所に DCP / DCN が入ると、そのボタンに「測定中」の枠を出す
 //
+// 版 13(2026-12-01、人の要望と回答。SPEC_調整操作の記録.md「版 13 の変更」): 判定ボタン
+//   - 1 画面目の下の段に「判定」(測っている間だけ押せる)。JUDGE を送ると、PC が測定を止めて xdt を保存し、WF1973 の出力も止めて、
+//     その xdt で簡易判定する(Excel に転送しなくてよい。正式な判定は今までどおり結果の Excel)
+//   - PC は結果を JUDGE:<PC 立ち上がり>;<PC 定格>;<CR 立ち上がり>;<CR 定格>;<PC の範囲>;<CR の範囲> で返す。項目は <O|X|N>|<文>
+//     (O 合格・X 不合格・N 判定しない)。受けたら結果の画面(RESULT)を出し、「閉じる」で 1 画面目へ。PC には HOME と知らせる
+//
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
 //   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:12 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
@@ -131,7 +137,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:12";  // 版 12。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:13";  // 版 13。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -202,13 +208,15 @@ uint16_t C_BG, C_HEADER, C_TEXT, C_SUBTEXT, C_OP, C_DONE, C_UNDO, C_BACK, C_SELE
 // ---- 画面とボタン -------------------------------------------------------
 // 版 6: OPS(操作の画面)を足し、NOZZLE はノズルの立ち上がりを合わせる画面にした。
 // 版 11: TAP(ちょんちょんで合わせる画面。ノズルの画面と同じく測定できる)を足した。
-enum Screen : uint8_t { HOME, OPS, DEMAG, NOZZLE, TAP, SPACER, SPACER_PICK, SPACER_DIFF, UNDO_CONFIRM };
+// 版 13: RESULT(判定の結果の画面)を足した。
+enum Screen : uint8_t { HOME, OPS, DEMAG, NOZZLE, TAP, SPACER, SPACER_PICK, SPACER_DIFF, UNDO_CONFIRM, RESULT };
 
 enum ButtonId : uint8_t {
   B_NONE, B_MAG, B_DEMAG, B_NOZ_P, B_NOZ_R, B_SPC_P, B_SPC_R, B_DONE, B_UNDO,
   B_BACK, B_FULL, B_TAP, B_UP, B_DOWN, B_YES, B_NO,
   B_TAB, B_THICK, B_DIFF, B_NOT_MEASURED, B_MOVED,
-  B_PHASE, B_VALVE, B_STOP, B_ALIGNED, B_REMEASURE, B_CHECKED, B_TAP_DONE, B_DC
+  B_PHASE, B_VALVE, B_STOP, B_ALIGNED, B_REMEASURE, B_CHECKED, B_TAP_DONE, B_DC,
+  B_JUDGE, B_CLOSE
 };
 
 // 発振器のボタン(版 6)。PHASE:<名前> で送る。位相の値は PC が STATE: で知らせる(PC の画面の位相の欄)。
@@ -291,6 +299,10 @@ bool phaseRising[PHASE_COUNT] = {true, true, false, false, false, false};
 char phaseLabels[PHASE_COUNT][24];   // ボタンの名前(例 "PC\n+25.5mA↑")
 // 版 10: 今の番号のノズル P 側・R 側を確かめたか(PC が NOZZLECHECK: で知らせる。届くまでは確かめていない)。
 bool nozzleCheckedP = false, nozzleCheckedR = false;
+// 版 13: PC から届いた判定の結果。0 PC 立ち上がり・1 PC 定格・2 CR 立ち上がり・3 CR 定格。印は 'O' / 'X' / 'N'。
+char judgeMarks[4] = {'N', 'N', 'N', 'N'};
+String judgeTexts[4];
+String judgeRanges[2];
 
 enum MessageKind : uint8_t { MSG_INFO, MSG_OK, MSG_WARN, MSG_ERROR };
 MessageKind messageKind = MSG_INFO;
@@ -306,7 +318,7 @@ const unsigned long SELECTION_RESEND_MS = 1000;   // 変わらなくても送り
 
 // 道ごとの受信途中の行。
 struct LineReader {
-  char line[256];
+  char line[768];   // 版 13: 判定の結果(JUDGE:)は日本語で 300 バイトを超えるので広げた(前は 256)
   size_t length = 0;
   bool overflow = false;
 };
@@ -336,6 +348,7 @@ String describe(const String& line) {
   if (line == "VALVE") return "バルブを動かす";
   if (line == "REMEASURE") return "測り直す";
   if (line == "STOP") return "測定停止";
+  if (line == "JUDGE") return "判定";   // 版 13
   // 版 12: DC のボタン。
   if (line == "PHASE:DCP") return "DC+5V";
   if (line == "PHASE:DCN") return "DC-5V";
@@ -467,7 +480,7 @@ void sendOperation(const String& line, Screen next) {
 
 // 今の画面の位置を PC に知らせる行(版 4・6)。
 const char* screenLine() {
-  if (screen == HOME) return "HOME";
+  if (screen == HOME || screen == RESULT) return "HOME";   // 版 13: 結果の画面は 1 画面目の上に出すだけ
   if (screen == NOZZLE) return side == 'P' ? "NOZZLE:P" : "NOZZLE:R";
   if (screen == TAP) return "DEMAG:TAP";   // 版 11
   return "SELECT";
@@ -671,6 +684,35 @@ void handleLine(Path from, const String& line) {
     dirty = true;
     return;
   }
+  if (line.startsWith("JUDGE:")) {
+    // 判定の結果(版 13)。6 つの欄を ; で分ける。形が違えば知らせだけ出す。
+    String parts[6];
+    String rest = line.substring(6);
+    int count = 0;
+    while (count < 6) {
+      int semi = rest.indexOf(';');
+      if (semi < 0) { parts[count++] = rest; break; }
+      parts[count++] = rest.substring(0, semi);
+      rest = rest.substring(semi + 1);
+    }
+    bool ok = count == 6;
+    for (int i = 0; i < 4 && ok; ++i)
+      ok = parts[i].length() >= 2 && parts[i].charAt(1) == '|' && (parts[i][0] == 'O' || parts[i][0] == 'X' || parts[i][0] == 'N');
+    if (!ok) {
+      setMessage(MSG_ERROR, "判定の結果を読めませんでした", "PC のアプリのログを見てください");
+      return;
+    }
+    for (int i = 0; i < 4; ++i) {
+      judgeMarks[i] = parts[i][0];
+      judgeTexts[i] = parts[i].substring(2);
+    }
+    judgeRanges[0] = parts[4];
+    judgeRanges[1] = parts[5];
+    if (!serialMissingShown()) screen = RESULT;
+    setMessage(MSG_INFO, "", "");
+    dirty = true;
+    return;
+  }
   if (line.startsWith("MSG:") && line.length() >= 6 && line.charAt(5) == ':') {
     // 後から分かった知らせ(版 6。測り始められなかった、など)。
     char kind = line.charAt(4);
@@ -682,6 +724,11 @@ void handleLine(Path from, const String& line) {
     if (target == pendingLine) pendingLine = "";
     if (quietReply(target)) {
       setMessage(MSG_INFO, "", "");
+      return;
+    }
+    if (target == "JUDGE") {
+      // 版 13: 受け付けられた。結果(JUDGE:)が届くまで数秒かかる(止めて保存してから読むため)。
+      setMessage(MSG_INFO, "判定しています…", "測定を止めて保存し、波形を読んでいます");
       return;
     }
     setMessage(MSG_OK, ((target.startsWith("ACT:NOZZLE:") || target.startsWith("ACT:DEMAG:")) && target.endsWith(":CANCEL") ?"取り消しました：" : "記録しました：") + describe(target), "");
@@ -890,13 +937,23 @@ void layoutButtons() {
     // 版 8: 発振器を PC の段と CR の段の 2 段にし、「バルブを動かす」「測定停止」は 3 段目。右の列は今までどおり上下に 2 つ。
     int ch = (bottom - top - GAP * 2) / 3;
     addPhaseButtons(GAP, top, leftW, ch);
-    const int stopW = 280;
+    // 版 13: 「バルブを動かす」と「測定停止」の間に「判定」(測っている間だけ押せる)。
+    const int stopW = 240;
+    const int judgeW = 240;
     int y3 = top + (ch + GAP) * 2;
-    addButton(GAP, y3, leftW - stopW - GAP, ch, B_VALVE, "バルブを動かす", C_VALVE);
+    int valveW = leftW - stopW - judgeW - GAP * 2;
+    addButton(GAP, y3, valveW, ch, B_VALVE, "バルブを動かす", C_VALVE);
+    addButton(GAP + valveW + GAP, y3, judgeW, ch, B_JUDGE, "判定", C_DONE);
     addButton(GAP + leftW - stopW, y3, stopW, ch, B_STOP, "測定停止", C_YES);
     int rh = (bottom - top - GAP) / 2;
     addButton(rightX, top, rightW, rh, B_DONE, "完了", C_DONE);
     addButton(rightX, top + rh + GAP, rightW, rh, B_UNDO, "取消", C_UNDO);
+    return;
+  }
+
+  if (screen == RESULT) {
+    // 判定の結果の画面(版 13): 表は drawResult が描く。右の列は「閉じる」だけ。
+    addButton(rightX, top, rightW, bottom - top, B_CLOSE, "閉じる", C_BACK);
     return;
   }
 
@@ -1002,7 +1059,7 @@ void layoutButtons() {
 // 送らない(次のページへ進むだけ)のでいつでも押せる。ただしノズルの画面の「戻る」は合わせ始めを取り消す行を送る(版 6)。
 bool buttonEnabled(const Button& b) {
   bool sends = !(b.id == B_NO || b.id == B_UP || b.id == B_DOWN || b.id == B_TAB || b.id == B_THICK || b.id == B_MOVED ||
-                 (b.id == B_BACK && !aligningScreen()));
+                 b.id == B_CLOSE || (b.id == B_BACK && !aligningScreen()));
   if (!sends) return true;
   // 取消の「はい」は、PC から今の取消の対象が届いていて、取り消せるものがあるときだけ(版 5)。
   if (b.id == B_YES && (!lastRecordKnown || lastRecordKind == 0 || lastRecordKind == 'X')) return false;
@@ -1010,6 +1067,8 @@ bool buttonEnabled(const Button& b) {
   if (b.id == B_PHASE && screen == NOZZLE && (b.value < PHASE_PER_SIDE) != (side == 'P')) return false;
   // 学習モードの「測定停止」は測っている間だけ(版 7)。通常モードはいつでも押せる(版 6 のまま)。
   if (b.id == B_STOP && panelMode == 'L' && !pcMeasuring) return false;
+  // 判定(版 13)も測っている間だけ(測っていなければ PC が断る。前の測定を、そのあとの操作のあとに判定しないため)。
+  if (b.id == B_JUDGE && !pcMeasuring) return false;
   return currentPath != PATH_NONE && pathAlive(currentPath) && pendingLine.length() == 0 && !pcBusy;
 }
 
@@ -1168,6 +1227,60 @@ void drawTitle(const String& text) {
   drawFittedString(text, &fonts::lgfxJapanGothicP_36, 1.0f, GAP, HEADER_H + GAP + 30, leftW);
 }
 
+// 判定の結果の画面(版 13)。左に PC・CR × 立ち上がり・定格流量の表。合格は緑、不合格は赤、判定しないものは灰色で「―」と理由。
+void drawResult() {
+  const int W = M5.Display.width();
+  const int H = M5.Display.height();
+  const int leftW = W - GAP - 300 - GAP - GAP;
+  drawTitle("判定の結果（目安。正式な判定は結果の Excel）");
+  const int labelW = 110;
+  const int headerY = HEADER_H + GAP + 70;
+  const int headerH = 50;
+  const int rangeH = 80;
+  const int tableTop = headerY + headerH;
+  const int tableBottom = H - FOOTER_H - GAP - rangeH;
+  const int cellW = (leftW - labelW - GAP * 2) / 2;
+  const int cellH = (tableBottom - tableTop - GAP) / 2;
+  M5.Display.setTextColor(C_SUBTEXT);
+  M5.Display.setTextDatum(middle_center);
+  M5.Display.setFont(&fonts::lgfxJapanGothicP_32);
+  M5.Display.setTextSize(1.0f);
+  const char* heads[2] = {"立ち上がり", "定格流量（±30mA）"};
+  for (int c = 0; c < 2; ++c)
+    M5.Display.drawString(heads[c], GAP + labelW + GAP + (cellW + GAP) * c + cellW / 2, headerY + headerH / 2);
+  const char* rows[2] = {"PC", "CR"};
+  for (int r = 0; r < 2; ++r) {
+    int y = tableTop + (cellH + GAP) * r;
+    M5.Display.setFont(&fonts::lgfxJapanGothicP_40);
+    M5.Display.setTextSize(1.25f);
+    M5.Display.setTextColor(C_TEXT);
+    M5.Display.setTextDatum(middle_center);
+    M5.Display.drawString(rows[r], GAP + labelW / 2, y + cellH / 2);
+    for (int c = 0; c < 2; ++c) {
+      int i = r * 2 + c;
+      int x = GAP + labelW + GAP + (cellW + GAP) * c;
+      char mark = judgeMarks[i];
+      uint16_t bg = mark == 'O' ? C_MSG_OK : mark == 'X' ? C_MSG_ERROR : C_DISABLED;
+      M5.Display.fillRoundRect(x, y, cellW, cellH, 18, bg);
+      M5.Display.setTextDatum(middle_center);
+      M5.Display.setTextColor(mark == 'N' ? C_DISABLED_TEXT : C_TEXT);
+      if (mark == 'N') {
+        drawFittedString("―", &fonts::lgfxJapanGothicP_40, 1.5f, x + cellW / 2, y + cellH / 2 - 30, cellW - 24);
+        drawFittedString(judgeTexts[i], &fonts::lgfxJapanGothicP_28, 1.0f, x + cellW / 2, y + cellH / 2 + 40, cellW - 24);
+      } else {
+        drawFittedString(mark == 'O' ? "〇 合格" : "× 不合格", &fonts::lgfxJapanGothicP_40, 1.25f, x + cellW / 2, y + cellH / 2 - 34, cellW - 24);
+        drawFittedString(judgeTexts[i], &fonts::lgfxJapanGothicP_40, 1.0f, x + cellW / 2, y + cellH / 2 + 38, cellW - 24);
+      }
+    }
+  }
+  // 合格範囲(PC が送る。結果の Excel の雛形の値)。
+  M5.Display.setTextColor(C_SUBTEXT);
+  M5.Display.setTextDatum(middle_left);
+  drawFittedString(judgeRanges[0], &fonts::lgfxJapanGothicP_28, 1.0f, GAP, tableBottom + 22, leftW);
+  drawFittedString(judgeRanges[1], &fonts::lgfxJapanGothicP_28, 1.0f, GAP, tableBottom + 60, leftW);
+  M5.Display.setTextColor(C_TEXT);
+}
+
 void drawScreen() {
   layoutButtons();
   M5.Display.startWrite();
@@ -1190,6 +1303,7 @@ void drawScreen() {
   else if (screen == SPACER) drawTitle(String("スペーサー ") + side + " 側：向きを選んでください" + moved);
   else if (screen == NOZZLE) drawTitle(String(side) + " 側の立ち上がりを合わせています");
   else if (screen == TAP) drawTitle("ちょんちょんで減磁しています（波形を見ながら）");   // 版 11
+  else if (screen == RESULT) drawResult();   // 版 13
   else if (screen == SPACER_DIFF) {   // SPACER_PICK は題名を出さない(2026-11-19、人の決定)
     drawTitle(String("スペーサー ") + side + " 側・" + (spacerUp ? "上げる" : "下げる") + "・" +
               (spacerIndex >= 0 ? SPACER_THICKNESSES[spacerIndex] : "?") + moved);
@@ -1270,6 +1384,9 @@ void activate(const Button& b) {
     // バルブを動かす(版 6)。測っていれば PC が止めて保存する。操作の画面へ。
     case B_VALVE:  sendCommand("VALVE", OPS); break;
     case B_STOP:   sendCommand("STOP", HOME); break;
+    // 判定(版 13)。PC が止めて保存し、結果を JUDGE: で返す(届いたら結果の画面へ)。それまで 1 画面目のまま。
+    case B_JUDGE:  sendCommand("JUDGE", HOME); break;
+    case B_CLOSE:  screen = HOME; break;
     case B_REMEASURE: sendCommand("REMEASURE", screen); break;   // ノズル・ちょんちょんの画面のまま
     // ちょんちょんで合わせた(版 11)。PC は測っていれば止めて保存し、ノズルの確認を最初からにする。1 画面目(確認の画面)へ。
     case B_TAP_DONE: sendOperation("ACT:DEMAG:TAP:DONE", HOME); break;

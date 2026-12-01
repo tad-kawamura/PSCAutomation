@@ -33,7 +33,9 @@ internal sealed class As100201PanelProtocol : IDisposable
     //   画面の位置 DEMAG:TAP、GOTO:DEMAG:TAP)。減磁したらノズルの確認を最初からにする(NOZZLECHECK: が 0:0 になる)。
     // 版 12(2026-12-01): ちょんちょんの画面に DC のボタン(PHASE:DCP = +5V・+30mA 固定 / PHASE:DCN = -5V・-30mA 固定)を足した。
     //   STATE: の測っている位相の所に DCP / DCN が入ることがある。
-    public const int PanelVersion = 12;
+    // 版 13(2026-12-01): 1 画面目に判定ボタン(JUDGE)を足した。PC は止めて保存した xdt で簡易判定し、
+    //   結果を JUDGE:<…>(As100201JudgeResult.PanelLine)で返す。Tab5 は結果の画面を出す。
+    public const int PanelVersion = 13;
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null

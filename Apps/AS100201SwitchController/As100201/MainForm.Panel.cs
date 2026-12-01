@@ -293,6 +293,9 @@ internal sealed partial class MainForm : Form
                 StopWaveformOutput(command.DisplayName);
                 if (IsLearningMode) AfterLearningChange();
                 break;
+            case As100201PanelCommandKind.Judge:
+                HandlePanelJudge(command);
+                break;
             case As100201PanelCommandKind.Stop:
                 _panel.TrySend(As100201PanelProtocol.Ack(command));
                 // 版 7 から学習モードの 1 画面目にもある(止めて保存し、1 画面目のまま。停止のきっかけ「Tab5 の測定停止」)。
@@ -376,6 +379,62 @@ internal sealed partial class MainForm : Form
         });
     }
 
+    // 判定の合格範囲・しきい値(結果の Excel の雛形の値。版 13)。
+    private static readonly As100201JudgeSettings JudgeSettings = new();
+
+    // 判定(版 13、2026-12-01 人の要望と回答。SPEC_調整操作の記録.md「版 13 の変更」)。測っていれば止めて保存し、
+    // WF1973 の出力も止めて、保存した xdt で簡易判定する。結果は Tab5(JUDGE:)・ログ・台帳(判定の行)に出す。
+    private void HandlePanelJudge(As100201PanelCommand command)
+    {
+        if (!IsLearningMode || _learning is null)
+        {
+            AppendLog("通常モードでは判定しません。");
+            _panel!.TrySend(As100201PanelProtocol.Nak("通常モードでは判定しません"));
+            return;
+        }
+        if (_learning.JudgeRefusal(_measurementStarted) is string refusal)
+        {
+            AppendLog($"判定：{refusal}");
+            _panel!.TrySend(As100201PanelProtocol.Nak(refusal));
+            return;
+        }
+        _panel!.TrySend(As100201PanelProtocol.Ack(command));
+        var segments = _measurementSegments.ToList();
+        bool segmentsKnown = _measurementSegmentsKnown;
+        var learning = _learning;
+        _ = RunPanelSequenceAsync("判定", async cancel =>
+        {
+            learning.LastSavedXdtPath = null;
+            bool stopped = await StopAndWaitAsync(As100201LearningSession.StopByJudge, "判定", cancel,
+                purpose: "保存してから判定します", giveUp: "判定しませんでした", panelFailure: "判定できませんでした",
+                afterStop: () => StopWaveformOutput("判定"));
+            if (!stopped) return;
+            string? path = learning.LastSavedXdtPath;
+            string? problem = path is null || !File.Exists(path) ? "xdt を保存できなかったため"
+                : !segmentsKnown ? "測っている間に LOGGER の点数を読めず、PC と CR の区間を分けられないため"
+                : segments.Count == 0 ? "どの発振器のボタンで測ったか分からないため（PC の「測定開始（確認用）」で始めた測定など）"
+                : null;
+            if (problem is not null)
+            {
+                AppendLog($"判定：{problem}、判定できません。");
+                _panel?.TrySend(As100201PanelProtocol.Message('E', $"判定できませんでした：{problem}"));
+                return;
+            }
+            As100201JudgeResult result;
+            try { result = await Task.Run(() => As100201Judgement.JudgeXdt(path!, segments, JudgeSettings), cancel); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or KeyNotFoundException or InvalidOperationException)
+            {
+                AppendLog($"判定：xdt を読めません（{ex.Message}）。");
+                _panel?.TrySend(As100201PanelProtocol.Message('E', "判定できませんでした：xdt を読めません"));
+                return;
+            }
+            AppendLog($"判定（{As100201LearningSession.LedgerFileText(path!)}）：{result.LedgerNote()}");
+            learning.RecordJudgement(path!, result.LedgerNote());
+            _panel?.TrySend(result.PanelLine());
+            AfterLearningChange();
+        });
+    }
+
     // 測ったまま位相を出し直してよいか(発振器と LOGGER がつながっている)。
     private bool CanRestartWhileMeasuring(out string refusal)
     {
@@ -420,12 +479,16 @@ internal sealed partial class MainForm : Form
     }
 
     // 止めて、LOGGER が停止に戻るまで待つ(戻った時点で xdt を保存する)。止まりきらなければ false。
-    private async Task<bool> StopAndWaitAsync(string trigger, string name, CancellationToken cancel)
+    // 判定(版 13)は止めた直後に WF1973 の出力も止める(afterStop)ので、言葉を替えられるようにした。
+    private async Task<bool> StopAndWaitAsync(string trigger, string name, CancellationToken cancel,
+        string purpose = "保存してから測り直します", string giveUp = "新しい測定を始めませんでした",
+        string panelFailure = "測り始められませんでした", Action? afterStop = null)
     {
         _logger.Stop();
         _measurementState.ReadAfter = 0;
-        AppendLog($"{name}：WAVE LOGGER へ停止を要求しました（保存してから測り直します）。");
+        AppendLog($"{name}：WAVE LOGGER へ停止を要求しました（{purpose}）。");
         LearningMeasurementStopped(trigger);
+        afterStop?.Invoke();
         var timer = Stopwatch.StartNew();
         while (true)
         {
@@ -433,9 +496,9 @@ internal sealed partial class MainForm : Form
             if (!_measurementStarted) return true;
             if (timer.Elapsed >= StopWaitLimit)
             {
-                string message = $"WAVE LOGGER が {StopWaitLimit.TotalSeconds:F0} 秒たっても止まりきらないため、新しい測定を始めませんでした（{_measurementState.GetDisplayText(describeHardwareStop: false)}）。";
+                string message = $"WAVE LOGGER が {StopWaitLimit.TotalSeconds:F0} 秒たっても止まりきらないため、{giveUp}（{_measurementState.GetDisplayText(describeHardwareStop: false)}）。";
                 AppendLog($"{name}：{message}");
-                _panel?.TrySend(As100201PanelProtocol.Message('E', "測り始められませんでした：LOGGER が止まりきりません"));
+                _panel?.TrySend(As100201PanelProtocol.Message('E', panelFailure + "：LOGGER が止まりきりません"));
                 return false;
             }
             await Task.Delay(100, cancel);

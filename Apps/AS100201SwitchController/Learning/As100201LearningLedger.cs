@@ -11,7 +11,9 @@ internal enum As100201LedgerEventKind
     // PC_go / CR_go で WF1973 を出し直した(2026-11-12 追加。SPEC_測定中の取り込み.md「押した瞬間の記録」)。
     Pressed,
     // PC の画面でシリアル番号を決めた(2026-11-26 追加。SPEC_調整操作の記録.md「シリアル番号で管理する」)。
-    SerialSet
+    SerialSet,
+    // 判定ボタンで簡易判定した(版 13、2026-12-01 追加)。備考に値と〇×。個体の数え方・取消の対象は変えない
+    Judge
 }
 
 // CSV 台帳の 1 行(1 出来事)。列は SPEC_調整操作の記録.md「CSV 台帳」の案のとおり。
@@ -40,6 +42,7 @@ internal sealed record As100201LedgerRow(DateTime Time, As100201LedgerEventKind 
         As100201LedgerEventKind.Done => "完了",
         As100201LedgerEventKind.Pressed => "押した",
         As100201LedgerEventKind.SerialSet => "番号",
+        As100201LedgerEventKind.Judge => "判定",
         _ => "取消"
     };
 
@@ -66,6 +69,7 @@ internal sealed record As100201LedgerRow(DateTime Time, As100201LedgerEventKind 
             "取消" => As100201LedgerEventKind.Undo,
             "押した" => As100201LedgerEventKind.Pressed,
             "番号" => As100201LedgerEventKind.SerialSet,
+            "判定" => As100201LedgerEventKind.Judge,
             _ => null
         };
         if (kind is not As100201LedgerEventKind k) return null;

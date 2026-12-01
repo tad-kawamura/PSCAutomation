@@ -15,6 +15,7 @@ internal static class LearningChecks
         LedgerRowChecks();
         SessionFlowChecks();
         NozzleFlowChecks();
+        JudgeChecks();
         WriteFailureChecks();
         PressedRowChecks();
         NextStepChecks();
@@ -45,9 +46,9 @@ internal static class LearningChecks
         // 並べる行は全部パネルの行として読め、重複がない(版 11: 発振器 6・バルブを動かす・着磁 1・減磁 4(しっかり・ちょんちょん 3)・ノズル 8・測り直す・
         // スペーサー 4・完了・取消・測定停止)。
         var lines = As100201VirtualPanelLink.AllCommands.Select(c => c.Line).ToList();
-        Check(lines.Count == 30 && lines.Distinct().Count() == 30 && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:NA") &&
+        Check(lines.Count == 31 && lines.Distinct().Count() == 31 && lines.Contains("JUDGE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:NA") &&
             lines[0] == "PHASE:PC1" && lines.Contains("VALVE") && lines.Contains("REMEASURE") &&
-            lines[^3] == "DONE" && lines[^2] == "UNDO" && lines[^1] == "STOP", "virtual panel command list");
+            lines[^4] == "DONE" && lines[^3] == "UNDO" && lines[^2] == "STOP" && lines[^1] == "JUDGE", "virtual panel command list");
         Check(!link.Press("ACT:MAG") && received.Count == 0, "pressed before connection");
 
         await panel.VerifyAsync();
@@ -186,7 +187,9 @@ internal static class LearningChecks
         // 版 10(2026-12-01、ノズルの確認の画面。PC が NOZZLECHECK: を送る)。版 9 までのスケッチは書き込み直しを求める。
         // 版 11(2026-12-01、ちょんちょんの画面)。版 10 までのスケッチは書き込み直しを求める。
         // 版 12(2026-12-01、ちょんちょんの画面に DC のボタン)。版 11 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:12") is null, "panel version 12 rejected");
+        // 版 13(2026-12-01、判定ボタン)。版 12 までのスケッチは書き込み直しを求める。
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:13") is null, "panel version 13 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:12")?.Contains("版 12") == true, "panel version 12 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:11")?.Contains("版 11") == true, "panel version 11 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:10")?.Contains("版 10") == true, "panel version 10 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:9")?.Contains("版 9") == true, "panel version 9 accepted");
@@ -342,6 +345,92 @@ internal static class LearningChecks
         }
         finally { try { Directory.Delete(root, true); } catch (IOException) { } }
         Pass("ledger rows: 12 columns (serial after time), RFC4180 quoting + read back, serial format SN + 3 digits, CSV file with BOM + header once, append-only, locked/missing folder -> exception; save folder next to exe, created on first row; history read back after restart; old-format ledger blocks until moved; template folder needs exactly one xdt and one xyb (reference)");
+    }
+
+    // 3e. 判定ボタン(版 13、2026-12-01 人の要望と回答。SPEC_調整操作の記録.md「版 13 の変更」)
+    private static void JudgeChecks()
+    {
+        Check(As100201PanelCommand.TryParse("JUDGE", out var c) && c.Kind == As100201PanelCommandKind.Judge && c.DisplayName == "判定" &&
+            !As100201PanelCommand.TryParse("JUDGE:1", out _) && !As100201PanelCommand.TryParse("judge", out _), "JUDGE line");
+
+        // 模擬の波形(10ms ごと、三角波は 1 点 0.024 mA)。PC は 4 mA から流れ始め +30 mA で 3.9 L/min、CR は 9.5 mA から下で流れ +... -30 mA で 5.135 L/min。
+        var current = new List<double>();
+        var flow = new List<double>();
+        void Ramp(double from, double to, Func<double, double> q)
+        {
+            int n = (int)Math.Round(Math.Abs(to - from) / 0.024);
+            for (int i = 0; i <= n; i++) { double x = from + (to - from) * i / n; current.Add(x); flow.Add(q(x)); }
+        }
+        static double PcFlow(double x) => x > 4 ? (x - 4) * 0.15 : 0.05;
+        static double CrFlow(double x) => x < 9.5 ? (9.5 - x) * 0.13 : 0.05;
+        Ramp(-5, 30.6, PcFlow); Ramp(30.6, 25, PcFlow);            // PC: 上り(立ち上がり・+30 の行き)と下り(+30 の帰り)
+        long crStart = current.Count;
+        Ramp(20, -30.6, CrFlow); Ramp(-30.6, -25, CrFlow);         // CR: 下り(立ち上がり・-30 の行き)と上り(-30 の帰り)。PC の終わりから段差 5 mA
+        var settings = new As100201JudgeSettings();
+        var r = As100201Judgement.Judge(current, flow, 0.01, [new(true, false, 0), new(false, false, crStart)], settings);
+        // PC 立ち上がり: 0.132 を超えるのは 4.88 mA、その 6 点前 = 約 4.74 mA(合格)。CR: 0.143 を超えるのは 8.40 mA、6 点前 = 約 8.54 mA(9.5 未満で不合格)。
+        Check(r.PcRise is { Mark: As100201JudgeMark.Pass } && r.PcRise.Text.StartsWith("4.7", StringComparison.Ordinal), "pc rise: " + r.PcRise);
+        Check(r.PcRated is { Mark: As100201JudgeMark.Pass, Text: "3.90 / 3.90 L/min" }, "pc rated: " + r.PcRated);
+        Check(r.CrRise.Mark == As100201JudgeMark.Fail && r.CrRise.Text.StartsWith("8.5", StringComparison.Ordinal), "cr rise: " + r.CrRise);
+        Check(r.CrRated is { Mark: As100201JudgeMark.Pass, Text: "5.13 / 5.13 L/min" or "5.14 / 5.14 L/min" }, "cr rated: " + r.CrRated);
+        Check(r.LedgerNote().StartsWith("PC 立ち上がり 4.", StringComparison.Ordinal) && r.LedgerNote().Contains("、CR 立ち上がり 8.5") && r.LedgerNote().Contains(" ×、"),
+            "ledger note: " + r.LedgerNote());
+        string line = r.PanelLine();
+        string[] items = line[As100201JudgeResult.PanelPrefix.Length..].Split(';');
+        Check(line.StartsWith("JUDGE:O|4.7", StringComparison.Ordinal) && items.Length == 6 && items[1] == "O|3.90 / 3.90 L/min" && items[2].StartsWith("X|8.5", StringComparison.Ordinal) &&
+            items[4].StartsWith("PC 立ち上がり 3.5〜4.8mA", StringComparison.Ordinal) && items[5].Contains("4.6〜6.4L/min"), "panel line: " + line);
+
+        // 片側だけ・30 mA まで届かない・流量なし・DC。
+        var pcOnly = As100201Judgement.Judge(current, flow, 0.01, [new(true, false, 0)], settings);
+        Check(pcOnly.CrRise.Text == As100201Judgement.NotMeasured && pcOnly.CrRated is { Mark: As100201JudgeMark.None, Text: As100201Judgement.NotMeasured } &&
+            pcOnly.PcRated.Text.StartsWith("3.90 / 3.90", StringComparison.Ordinal), "pc only");
+        var low = new List<double>(); var lowFlow = new List<double>();
+        for (int i = 0; i < 1000; i++) { low.Add(-5 + i * 0.024); lowFlow.Add(PcFlow(low[^1])); }   // -5 → 19 mA
+        var notReached = As100201Judgement.Judge(low, lowFlow, 0.01, [new(true, false, 0)], settings);
+        Check(notReached.PcRated.Text == As100201Judgement.NotReached && notReached.PcRise.Mark == As100201JudgeMark.Pass, "not reached: " + notReached.PcRated);
+        var closed = Enumerable.Repeat(0.03, current.Count).ToList();
+        var noFlow = As100201Judgement.Judge(current, closed, 0.01, [new(true, false, 0)], settings);
+        Check(noFlow.PcRated.Text == As100201Judgement.NoFlow && noFlow.PcRise.Text == As100201Judgement.RiseNotFound, "no flow: " + noFlow.PcRated);
+        var dcCurrent = Enumerable.Repeat(30.0, 500).ToList();
+        var dcFlow = Enumerable.Repeat(5.5, 500).ToList();
+        var dc = As100201Judgement.Judge(dcCurrent, dcFlow, 0.01, [new(true, true, 0)], settings);
+        Check(dc.PcRated is { Mark: As100201JudgeMark.Fail, Text: "5.50 L/min" } && dc.PcRise.Text == As100201Judgement.RiseNotFound, "dc: " + dc.PcRated);
+        // 測り始めの 1 秒のありえない値・位相を出し直した段差では読まない(段差の後に流量が遅れて上がっても立ち上がりにしない)。
+        var jump = new List<double>(); var jumpFlow = new List<double>();
+        for (int i = 0; i < 300; i++) { jump.Add(0); jumpFlow.Add(0.05); }
+        for (int i = 0; i < 300; i++) { jump.Add(25 + i * 0.024); jumpFlow.Add(i < 20 ? 0.05 : PcFlow(25 + i * 0.024)); }
+        var jumped = As100201Judgement.Judge(jump, jumpFlow, 0.01, [new(true, false, 0)], settings);
+        Check(jumped.PcRise.Text == As100201Judgement.RiseNotFound, "rise after a jump: " + jumped.PcRise);
+
+        // 台帳: 判定の行(種類「判定」、ファイル、備考)。数え方・取消の対象・直前の測定は変えない。読み戻せる。
+        var (s, ledger, _, logs, _) = NewSession(new DateTime(2026, 12, 1, 16, 0, 0), []);
+        Check(s.JudgeRefusal(measuring: false) == As100201LearningSession.NakNotMeasuring && s.JudgeRefusal(measuring: true) is null, "judge refusal");
+        s.MeasurementStopped("PC（位相2）・CR（位相2）", "PC2+CR2", "72/250", As100201LearningSession.StopByJudge);
+        s.MeasurementCompleted("PC（位相2）・CR（位相2）", "PC2+CR2", "72/250");
+        string? saved = s.LastSavedXdtPath;
+        var undoBefore = s.UndoTarget;
+        int measurements = s.MeasurementCount;
+        Check(saved is not null && ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Measurement, StopTrigger: "判定" }, "judge measurement row");
+        Check(s.HandleCommand(As100201PanelCommand.Parse("JUDGE")) == "ACK:JUDGE" && ledger.Rows[^1].Kind == As100201LedgerEventKind.Measurement, "judge command writes nothing by itself");
+        Check(s.RecordJudgement(saved!, r.LedgerNote()) && ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Judge, SerialNumber: "SN001" } &&
+            ledger.Rows[^1].File == As100201LearningSession.LedgerFileText(saved!) && ledger.Rows[^1].Note == r.LedgerNote() &&
+            ReferenceEquals(s.UndoTarget, undoBefore) && s.MeasurementCount == measurements && logs.Any(l => l.StartsWith("判定を台帳に記録", StringComparison.Ordinal)), "judge row");
+        var back = As100201LedgerRow.FromFields(As100201LedgerRow.ParseCsv(ledger.Rows[^1].ToCsvLine())[0]);
+        Check(back is { Kind: As100201LedgerEventKind.Judge, KindText: "判定" } && back.Note == r.LedgerNote(), "judge row read back");
+        var history = As100201LearningSession.BuildHistory(ledger.Rows, "SN001");
+        Check(history is { MeasurementCount: 1, OperationCount: 0, LastIsMeasurement: true }, "judge row counted in history");
+        // 判定の行のあとでも、取消は直前の測定が対象(使わないにする)。
+        Check(s.HandleCommand(As100201PanelCommand.Parse("UNDO")) == "ACK:UNDO" && ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Undo } && ledger.Rows[^1].File.Length > 0, "undo after judge");
+        // 番号が無い・止めているときは断る。
+        ledger.Fail = true;
+        Check(!s.RecordJudgement(saved!, "x") && s.Blocked && s.JudgeRefusal(true)!.StartsWith("保存できるまで", StringComparison.Ordinal), "judge row write failure blocks");
+        var (s2, _, _, _, _) = NewSession(new DateTime(2026, 12, 1, 16, 10, 0), []);
+        s2.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
+        s2.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK"));
+        Check(s2.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE" && s2.SerialNumber is null && s2.JudgeRefusal(true) == As100201LearningSession.NakNoSerial,
+            "judge refused without serial");
+        Pass("judge button (v13): JUDGE line; rise = 6 points before the threshold (PC up, CR down), rated = flow at +-30 mA (both passes), DC average, " +
+            "not measured / not reached / no flow / after a jump; panel line and ledger note; judge row (kind 判定) keeps counts and undo target, reads back; refusals");
     }
 
     private sealed class FakeLedger : IAs100201LearningLedger
@@ -781,7 +870,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:12";
+        public string HelloReply = "AS100201_PANEL_READY:13";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -858,7 +947,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:12";
+        link.HelloReply = "AS100201_PANEL_READY:13";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }

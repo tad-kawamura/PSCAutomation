@@ -34,6 +34,9 @@ internal sealed partial class MainForm : Form
         _measurementStarted = true;
         _measurementWaveforms.Clear();
         RememberMeasurementWaveform();
+        _measurementSegments.Clear();
+        _measurementSegmentsKnown = true;
+        AddMeasurementSegment(0);
         _measurementState.State = 2;
         _measurementState.ReadAfter = Environment.TickCount64 + 500;
         BeginLiveCapture();

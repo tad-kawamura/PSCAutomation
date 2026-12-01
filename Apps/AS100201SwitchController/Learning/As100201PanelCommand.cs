@@ -20,7 +20,9 @@ internal enum As100201PanelCommandKind
     Stop,
     // ノズルの画面の「戻る」(版 6、押し間違い)。合わせ始めの行を取り消す。
     // 版 11: ちょんちょんの画面の「戻る」(ACT:DEMAG:TAP:CANCEL)も同じ扱い(Operation は Demagnetize)
-    NozzleCancel
+    NozzleCancel,
+    // 「判定」(版 13、2026-12-01 人の要望。1 画面目)。測っていれば止めて保存し、WF1973 の出力も止めて、その xdt で簡易判定する
+    Judge
 }
 
 internal enum As100201Operation
@@ -51,6 +53,7 @@ internal enum As100201NozzleStep
 //   ACT:MAG / ACT:DEMAG:FULL|TAP / ACT:NOZZLE:P|R:START|DONE|CHECK(CHECK は版 9)/ ACT:SPACER:P|R:UP|DOWN:<厚さ>:<差> / DONE / UNDO
 //   PHASE:PC1|PC2|PC3|CR1|CR2|CR3(位相3 は版 8) / VALVE / REMEASURE / STOP / ACT:NOZZLE:P|R:CANCEL
 //   ACT:DEMAG:TAP:START|DONE|CANCEL(版 11。ちょんちょんの合わせ始め・合わせた・戻る)
+//   JUDGE(版 13。判定ボタン)
 // 版 3(2026-11-13、人の指示): スペーサーは向きのあとに厚さ(箱の表示、mm。例 0.450)と、表示との差(μm。例 +2 / -1 / 0、
 // 測っていなければ NA)を選ぶ。台帳に書く言葉(操作・方向・程度・厚さ)はここで決める。スペーサーの差は「程度」の列に書く。
 // 版 5(2026-11-26、人の決定): 操作の行(ACT:、戻るを除く)の後ろに :MOVED(測定中に動かした)が付くことがある。
@@ -136,6 +139,7 @@ internal readonly record struct As100201PanelCommand(
                 case As100201PanelCommandKind.Valve: return "バルブを動かす";
                 case As100201PanelCommandKind.Remeasure: return "測り直す";
                 case As100201PanelCommandKind.Stop: return "測定停止";
+                case As100201PanelCommandKind.Judge: return "判定";
                 case As100201PanelCommandKind.NozzleCancel:
                     return Operation == As100201Operation.Demagnetize ? $"{OperationText}（{Degree}・戻る）" : OperationText + " 側（戻る）";
             }
@@ -170,6 +174,7 @@ internal readonly record struct As100201PanelCommand(
             "VALVE" => As100201PanelCommandKind.Valve,
             "REMEASURE" => As100201PanelCommandKind.Remeasure,
             "STOP" => As100201PanelCommandKind.Stop,
+            "JUDGE" => As100201PanelCommandKind.Judge,
             _ => null
         };
         if (simple is As100201PanelCommandKind kind)

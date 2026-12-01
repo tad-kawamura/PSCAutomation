@@ -326,6 +326,17 @@ internal sealed partial class MainForm : Form
     // 測っている間に押しても区切らなくなったので、1 本の xdt に PC と CR が混ざることがある。
     private readonly List<(string Side, string SideCode, string Phase)> _measurementWaveforms = [];
 
+    // 判定ボタン(版 13)で xdt を PC・CR の区間に分けるための、今の測定の区間(押したボタンと xdt の何点目から)。
+    // 測り始めは 0 点目から、測っている間に押したら「押した」行と同じ点数から。点数を読めなかったら分けられない(false)。
+    private readonly List<As100201JudgeSegment> _measurementSegments = [];
+    private bool _measurementSegmentsKnown = true;
+
+    private void AddMeasurementSegment(long start)
+    {
+        if (_lastWaveform is not (As100201Switch press, _)) return;
+        _measurementSegments.Add(new As100201JudgeSegment(press.Button == "PC_go", press.Kind == As100201PressKind.Dc, start));
+    }
+
     private void RememberMeasurementWaveform()
     {
         var current = DescribeCurrentWaveform();
@@ -362,6 +373,11 @@ internal sealed partial class MainForm : Form
                 seconds = _capture?.SecondsSinceBegin(Stopwatch.GetTimestamp());
                 try { count = _logger.GetDataCount(); }
                 catch (Exception ex) { problem = ex.Message; }
+            }
+            if (_measurementStarted)
+            {
+                if (count is long start) AddMeasurementSegment(start);
+                else _measurementSegmentsKnown = false;
             }
             _learning.WaveformRestarted(side, phase, seconds, count, problem);
         }

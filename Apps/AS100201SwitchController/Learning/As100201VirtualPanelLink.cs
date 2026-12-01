@@ -120,6 +120,7 @@ internal sealed class As100201VirtualPanelLink : IAs100201SerialLink
         lines.Add("DONE");
         lines.Add("UNDO");
         lines.Add("STOP");
+        lines.Add("JUDGE");   // 版 13
         return lines.Select(As100201PanelCommand.Parse).ToList();
     }
 

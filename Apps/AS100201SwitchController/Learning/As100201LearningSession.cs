@@ -48,6 +48,9 @@ internal sealed class As100201LearningSession
     public const string StopByLogger = "LOGGER の停止";
     // 測定中の取り込みに失敗して、アプリが LOGGER を止めた(SPEC_測定中の取り込み.md、2026-11-11)。
     public const string StopByCapture = "取り込み異常";
+    // 判定ボタン(版 13)。
+    public const string StopByJudge = "判定";
+    public const string NakNotMeasuring = "測っていません（PC / CR を押して測ってから判定してください）";
     // 番号が空の間にパネルの操作・完了・取消が届いたときの返事(Tab5 の下の帯に出る)。
     // Tab5 は「（」の前を大きく、括弧の中を下の行に出す(版 7、2026-11-27 人の指摘: 押したボタンより、番号が無いから操作できないと伝える)。
     public const string NakNoSerial = "シリアル番号が入っていないため、操作できません（PC の画面の「シリアル番号」に番号を入れて「決定」を押してください）";
@@ -348,7 +351,34 @@ internal sealed class As100201LearningSession
         long result = _saveXdt(path);
         if (result != 0)
             throw new InvalidOperationException($"WAVE LOGGER が xdt を保存できませんでした（戻り値 {result}）：{path}");
+        LastSavedXdtPath = path;
         Log?.Invoke("xdt を保存：" + LedgerFileText(path));
+    }
+
+    // 最後に保存できた xdt(判定ボタンで読む。版 13)。呼び出し側が判定の前に null にして、保存されたかを見る。
+    public string? LastSavedXdtPath { get; set; }
+
+    // 判定ボタンを断る理由(版 13)。番号が無い・保存を止めている・測っていないときは断る(前の測定を、そのあとの操作のあとに
+    // 判定してしまわないため。AI の仮決め)。断らないときは null。
+    public string? JudgeRefusal(bool measuring) =>
+        SerialNumber is null ? NakNoSerial
+        : Blocked ? "保存できるまで記録を止めています。再試行してください"
+        : !measuring ? NakNotMeasuring
+        : null;
+
+    // 判定の行(版 13)。測定の行(停止のきっかけ「判定」)のあとに書く。個体の数え方・「直前の測定なし」・取消の対象は変えない
+    // (判定は記録を変えないため)。書けなければ止めて false。
+    public bool RecordJudgement(string xdtPath, string note)
+    {
+        var row = new As100201LedgerRow(_clock(), As100201LedgerEventKind.Judge)
+        {
+            SerialNumber = SerialNumber ?? "",
+            File = LedgerFileText(xdtPath),
+            Note = note
+        };
+        if (!TryWrite("判定の行", row, out _)) return false;
+        Log?.Invoke("判定を台帳に記録：" + note);
+        return true;
     }
 
     // パネルの行を 1 つ処理し、パネルへ返す行(ACK / NAK)を返す。
@@ -365,7 +395,7 @@ internal sealed class As100201LearningSession
     public string HandleCommand(As100201PanelCommand command)
     {
         if (command.Kind is As100201PanelCommandKind.Phase or As100201PanelCommandKind.Valve or
-            As100201PanelCommandKind.Remeasure or As100201PanelCommandKind.Stop) return As100201PanelProtocol.Ack(command);
+            As100201PanelCommandKind.Remeasure or As100201PanelCommandKind.Stop or As100201PanelCommandKind.Judge) return As100201PanelProtocol.Ack(command);
         if (Blocked)
         {
             Log?.Invoke($"{command.DisplayName} を受信しましたが、保存できるまで記録を止めています（{BlockReason}）。");

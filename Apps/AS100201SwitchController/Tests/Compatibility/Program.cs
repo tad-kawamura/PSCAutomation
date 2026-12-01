@@ -32,6 +32,17 @@ internal static class Program
             return problems.Count == 0 ? 0 : 1;
         }
 
+        // 判定ボタン(版 13)の計算を、保存済みの xdt で確かめる(2026-12-01)。
+        //   AS100201.RegressionTests.exe --judge <xdt> <区間 例 P0,C742>
+        if (args.Length == 3 && args[0] == "--judge")
+        {
+            var result = As100201Judgement.JudgeXdt(args[1], As100201Judgement.ParseSegments(args[2]), new As100201JudgeSettings());
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
+            Console.WriteLine(result.LedgerNote());
+            Console.WriteLine(result.PanelLine());
+            return 0;
+        }
+
         GeneratorChecks().GetAwaiter().GetResult();
         LoggerChecks();
         ProtocolAndLogChecks();
