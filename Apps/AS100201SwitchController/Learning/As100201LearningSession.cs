@@ -25,6 +25,11 @@ internal sealed class As100201LearningSession
     // ノズルの立ち上がりを合わせている途中(版 6)。合わせ始めの行と、その後に測ったか。
     private As100201UndoTarget? _nozzleStart;
     private bool _measuredSinceNozzleStart;
+    // 版 10(2026-12-01、人の決定): 番号ごとに最初にノズルの P 側・R 側を確かめる(「合わせた」か「見ただけ」)。
+    // 確かめた操作の行(その側で最初のもの)を覚える。番号を決めたとき(続きでも。アプリを開き直したときも最初から)と完了で消す。
+    // 取り消したのがその行なら、その側は確かめていないに戻す。あとから同じ側を触り直した行を取り消しても戻さない
+    // (両方済んだあとにノズルを触っても、確認の画面には戻さない。人の決定)。
+    private As100201UndoTarget? _nozzleCheckedP, _nozzleCheckedR;
 
     private sealed record PendingWrite(string Description, Action Write);
 
@@ -83,6 +88,13 @@ internal sealed class As100201LearningSession
         "ノズル R" => 'R',
         _ => null
     };
+
+    // 今の番号のノズルを確かめたか(版 10)。番号が無いときは false。
+    public bool NozzleCheckedP => SerialNumber is not null && _nozzleCheckedP is not null;
+    public bool NozzleCheckedR => SerialNumber is not null && _nozzleCheckedR is not null;
+    public bool NozzleChecksDone => NozzleCheckedP && NozzleCheckedR;
+    // Tab5 へ知らせる行(NOZZLECHECK:)。
+    public string NozzleCheckLine() => As100201PanelProtocol.NozzleCheck(NozzleCheckedP, NozzleCheckedR);
 
     public string StateText => Blocked
         ? $"保存できず停止中：{BlockReason}"
@@ -222,6 +234,7 @@ internal sealed class As100201LearningSession
         _lastEventIsMeasurement = history?.LastIsMeasurement ?? false;
         _undoable = null;
         _nozzleStart = null;
+        _nozzleCheckedP = _nozzleCheckedR = null;   // 版 10: 番号を決めたら(続きでも)ノズルの確認から
         if (previousUnfinished) Log?.Invoke($"{previous} は完了せずに次の番号へ切り替えました。");
         Log?.Invoke(history is null
             ? $"シリアル番号 {serial} を記録します（新規）。"
@@ -448,7 +461,27 @@ internal sealed class As100201LearningSession
             _nozzleStart = null;
         }
         Log?.Invoke($"操作 {command.DisplayName} を記録" + (notes.Count == 0 ? "" : $"（{row.Note}）"));
+        if (endsNozzle) RememberNozzleCheck(command.NozzleSide, _undoable);
         return As100201PanelProtocol.Ack(command);
+    }
+
+    // ノズルを確かめた(版 10)。その側で最初の行だけ覚える。両方そろったらログに出す。
+    private void RememberNozzleCheck(char? side, As100201UndoTarget row)
+    {
+        bool wasDone = NozzleChecksDone;
+        if (side == 'P') _nozzleCheckedP ??= row;
+        else if (side == 'R') _nozzleCheckedR ??= row;
+        if (!wasDone && NozzleChecksDone)
+            Log?.Invoke($"{SerialNumber} のノズル P 側・R 側の確認が済みました（Tab5 で着磁・減磁・スペーサーに進めます）。");
+    }
+
+    // 取り消した行が、ノズルを確かめた行なら、その側は確かめていないに戻す(版 10)。
+    private void ForgetNozzleCheck(As100201UndoTarget target)
+    {
+        if (ReferenceEquals(target, _nozzleCheckedP)) _nozzleCheckedP = null;
+        else if (ReferenceEquals(target, _nozzleCheckedR)) _nozzleCheckedR = null;
+        else return;
+        Log?.Invoke("ノズルの確認を取り消しました（両方済むまで、Tab5 はノズルの確認の画面を出します）。");
     }
 
     private string RecordDone(As100201PanelCommand command)
@@ -474,6 +507,7 @@ internal sealed class As100201LearningSession
         Completed = true;
         _lastEventIsMeasurement = false;
         _undoable = null;
+        _nozzleCheckedP = _nozzleCheckedR = null;   // 版 10
         Log?.Invoke($"完了を記録：{SerialNumber}（{row.Note}）。次の個体のシリアル番号を PC の画面で入れてください。");
         // 完了したら番号を空にする。次の個体の番号を入れるまで測定・操作を受け付けない(2026-11-26 人の決定)。
         SerialNumber = null;
@@ -520,6 +554,7 @@ internal sealed class As100201LearningSession
         Log?.Invoke(target.IsMeasurement
             ? $"取消を記録：測定 {target.Description}（{target.Row.File}）を使わないにしました"
             : $"取消を記録：{target.Description} を無効にしました");
+        ForgetNozzleCheck(target);
         return As100201PanelProtocol.Ack(command);
     }
 

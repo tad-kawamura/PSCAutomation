@@ -188,6 +188,8 @@ internal sealed partial class MainForm : Form
         {
             // 今の状態(版 6)は 1 秒ごとに届くので、ログにも返事の欄にも出さない。
             if (line.StartsWith(As100201PanelProtocol.StatePrefix, StringComparison.Ordinal)) return;
+            // ノズルの確認の済み(版 10)も 1 秒ごとに届く。代わりのパネルは確認の画面を持たないので出さない。
+            if (line.StartsWith(As100201PanelProtocol.NozzleCheckPrefix, StringComparison.Ordinal)) return;
             if (line.StartsWith(As100201PanelProtocol.LastPrefix, StringComparison.Ordinal))
             {
                 // 直前の記録は 1 秒ごとに届くので、ログには出さず、変わったときだけ表示を書き換える。

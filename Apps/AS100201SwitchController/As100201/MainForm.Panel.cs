@@ -93,9 +93,10 @@ internal sealed partial class MainForm : Form
         {
             var (side, _, _) = DescribeMeasurementWaveforms();
             _panel.TrySend(As100201PanelProtocol.LastPrefix + "M:今の測定 " + (side.Length == 0 ? "側なし" : side) + "（止めて使わない）");
-            return;
         }
-        _panel.TrySend(_learning.LastLine());
+        else _panel.TrySend(_learning.LastLine());
+        // ノズルの確認が済んだか(版 10)。同じ時に送る(番号を決めた・確かめた・取り消したときと、1 秒ごと)。
+        _panel.TrySend(_learning.NozzleCheckLine());
     }
 
     // 接続確認(版 6 からは Arduino を探さないので、ほかの確認と重ならない)。失敗理由を返す。

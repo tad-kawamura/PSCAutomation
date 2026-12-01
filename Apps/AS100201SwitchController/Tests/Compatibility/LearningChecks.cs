@@ -169,7 +169,11 @@ internal static class LearningChecks
         Check(As100201PanelProtocol.Last(null) == "LAST:", "LAST none");
         // 版 6(2026-11-27、Arduino のスイッチを Tab5 にまとめた)。版 5 までのスケッチは書き込み直しを求める。
         // 版 8(2026-12-01、位相3 を足し STATE: の電流が 6 つになった)。版 7 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:9") is null, "panel version 9 rejected");
+        // 版 10(2026-12-01、ノズルの確認の画面。PC が NOZZLECHECK: を送る)。版 9 までのスケッチは書き込み直しを求める。
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:10") is null, "panel version 10 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:9")?.Contains("版 9") == true, "panel version 9 accepted");
+        Check(As100201PanelProtocol.NozzleCheck(true, false) == "NOZZLECHECK:1:0" && As100201PanelProtocol.NozzleCheck(false, true) == "NOZZLECHECK:0:1",
+            "NOZZLECHECK line");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:8")?.Contains("版 8") == true, "panel version 8 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:7")?.Contains("版 7") == true, "panel version 7 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:6")?.Contains("版 6") == true, "panel version 6 accepted");
@@ -537,6 +541,41 @@ internal static class LearningChecks
         Check(history is { MeasurementCount: 3, OperationCount: 7, Completed: true }, "history with nozzle rows");
         Check(s.SelectSerial("SN001", history) && s.AligningNozzleSide is null, "aligning kept across serial");
         Pass("nozzle (v6): START / DONE rows with notes, measurements inside the work, undo of DONE reopens, CANCEL undoes START (other side ignored), missing DONE / START noted, done while aligning, ledger history");
+        NozzleCheckGateChecks();
+    }
+
+    // 3c. 番号ごとに最初にノズルの P 側・R 側を確かめる(版 10、2026-12-01 人の決定)
+    private static void NozzleCheckGateChecks()
+    {
+        var (s, _, _, logs, _) = NewSession(new DateTime(2026, 12, 1, 11, 0, 0), []);
+        var undo = As100201PanelCommand.Parse("UNDO");
+        Check(s.NozzleCheckLine() == "NOZZLECHECK:0:0" && !s.NozzleChecksDone, "gate: fresh serial");
+        // 合わせ始めだけ・戻るでは済まない。
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:START"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CANCEL"));
+        Check(s.NozzleCheckLine() == "NOZZLECHECK:0:0", "gate: start / cancel counted");
+        // P は「合わせた」、R は「見ただけ」で済む。
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:START"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:DONE"));
+        Check(s.NozzleCheckLine() == "NOZZLECHECK:1:0", "gate: P aligned");
+        // P の確認を取り消すと、P は済んでいない(合わせている状態に戻る)。
+        Check(s.HandleCommand(undo) == "ACK:UNDO" && s.NozzleCheckLine() == "NOZZLECHECK:0:0" && s.AligningNozzleSide == 'P', "gate: undo P check");
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:DONE"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:START"));
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK")) == "ACK:ACT:NOZZLE:R:CHECK" &&
+            s.NozzleCheckLine() == "NOZZLECHECK:1:1" && s.NozzleChecksDone && logs.Any(l => l.Contains("確認が済みました")), "gate: both checked");
+        // 済んだあとにノズルを触り直して取り消しても、済んだまま(確認の画面に戻さない)。
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:MAG"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:START"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:DONE"));
+        Check(s.HandleCommand(undo) == "ACK:UNDO" && s.NozzleChecksDone, "gate: later nozzle undo reopened the gate");
+        // 同じ番号を入れ直す(アプリを開き直したときも)・完了では、確認からやり直す。
+        Check(s.SelectSerial("SN001", s.FindSerial("SN001")) && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "gate: same serial again");
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK"));
+        Check(s.NozzleChecksDone && s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "gate: done");
+        Check(s.SelectSerial("SN002", null) && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "gate: next serial");
+        Pass("nozzle check gate (v10): ALIGNED / CHECK of each side opens it, START / CANCEL does not, undo of the checking row closes that side, later nozzle undo keeps it open, reset on serial select / done");
     }
 
     // 4. 書けないときの停止と再試行
@@ -658,7 +697,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:9";
+        public string HelloReply = "AS100201_PANEL_READY:10";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -735,7 +774,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:9";
+        link.HelloReply = "AS100201_PANEL_READY:10";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }

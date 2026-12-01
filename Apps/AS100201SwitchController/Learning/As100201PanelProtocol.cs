@@ -28,7 +28,8 @@ internal sealed class As100201PanelProtocol : IDisposable
     //   MSG: で後から分かった知らせを送る。
     // 版 7(2026-11-27): STATE: の位相 4 つの所を、電流(mA の 10 倍、符号付き)と向き U / D にした(ボタンに mA で出す)。
     // 版 9(2026-12-01): ノズルの画面に「見ただけ」(ACT:NOZZLE:P|R:CHECK)を足した。
-    public const int PanelVersion = 9;
+    // 版 10(2026-12-01): 番号ごとに最初にノズルの P 側・R 側を確かめる。PC は済んだかを NOZZLECHECK: で知らせる。
+    public const int PanelVersion = 10;
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null
@@ -79,6 +80,12 @@ internal sealed class As100201PanelProtocol : IDisposable
 
     // ノズルの画面へ戻す(版 6。「合わせた」を取り消したとき)。GOTO:NOZZLE:P / GOTO:NOZZLE:R。
     public static string GotoNozzle(char side) => "GOTO:NOZZLE:" + side;
+
+    // ノズルの確認が済んだか(版 10、2026-12-01 人の決定)。NOZZLECHECK:<P 側 0|1>:<R 側 0|1>。返事は求めない。
+    // 学習モードで、今の番号のノズル P 側・R 側を「合わせた」か「見ただけ」で確かめたら 1。番号が無いときは 0:0。
+    // Tab5 は両方 1 になるまで、1 画面目に「ノズル P 側の確認」「ノズル R 側の確認」と取消だけを出す。LAST: と同じく 1 秒ごとに届く。
+    public const string NozzleCheckPrefix = "NOZZLECHECK:";
+    public static string NozzleCheck(bool p, bool r) => $"{NozzleCheckPrefix}{(p ? 1 : 0)}:{(r ? 1 : 0)}";
 
     // 後から分かった知らせ(版 6。測り始められなかった、など)。MSG:E:<文>(異常)/ MSG:W:<文>(注意)/ MSG:I:<文>。
     public static string Message(char kind, string text) => $"MSG:{kind}:{text}";
