@@ -88,8 +88,13 @@
 //   - 減磁(しっかり・ちょんちょん)はバルブを動かしたことになるので、PC がノズルの確認を最初からにする(NOZZLECHECK:0:0)。
 //     パネルは 1 画面目に戻るとノズルの確認の画面を出す
 //
+// 版 12(2026-12-01、人の要望): ちょんちょんの画面に DC のボタン(最大流量を見る)
+//   - 発振器の右に「DC+5V」(PC の段。PHASE:DCP。+30mA 固定)と「DC-5V」(CR の段。PHASE:DCN。-30mA 固定)。
+//     PC は WF1973 を振幅 0V・オフセット ±5V にする(位相のボタンを押せば三角波に戻る)。押し方・区切り方は位相のボタンと同じ
+//   - STATE: の測っている位相の所に DCP / DCN が入ると、そのボタンに「測定中」の枠を出す
+//
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
-//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:11 を返す(この道が今の道になる)
+//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:12 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
@@ -122,7 +127,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:11";  // 版 11。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:12";  // 版 12。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -199,7 +204,7 @@ enum ButtonId : uint8_t {
   B_NONE, B_MAG, B_DEMAG, B_NOZ_P, B_NOZ_R, B_SPC_P, B_SPC_R, B_DONE, B_UNDO,
   B_BACK, B_FULL, B_TAP, B_UP, B_DOWN, B_YES, B_NO,
   B_TAB, B_THICK, B_DIFF, B_NOT_MEASURED, B_MOVED,
-  B_PHASE, B_VALVE, B_STOP, B_ALIGNED, B_REMEASURE, B_CHECKED, B_TAP_DONE
+  B_PHASE, B_VALVE, B_STOP, B_ALIGNED, B_REMEASURE, B_CHECKED, B_TAP_DONE, B_DC
 };
 
 // 発振器のボタン(版 6)。PHASE:<名前> で送る。位相の値は PC が STATE: で知らせる(PC の画面の位相の欄)。
@@ -270,6 +275,10 @@ String lastRecordText;
 // 版 6: PC が STATE: で知らせる今の状態。届くまでは学習モード・止まっている・電流は初期値(PC の位相の初期値 0° / 75° / 140° / 250° の値)。
 char panelMode = 'L';          // 'L' 学習モード / 'N' 通常モード
 int measuringPhase = -1;       // 測っている位相のボタン(PHASE_CODES の番号。止まっていれば -1)
+// 版 12: 測っている DC のボタン(0 = DC+5V、1 = DC-5V、測っていなければ -1)。PC が STATE: で DCP / DCN を送る。
+int measuringDc = -1;
+static const char* const DC_CODES[] = {"DCP", "DCN"};
+static const char* const DC_LABELS[] = {"DC+5V\n+30mA固定", "DC-5V\n-30mA固定"};
 bool pcMeasuring = false;      // 測っている(位相を出し直さずに始めたとき PC は M を送る。版 7)
 bool pcBusy = false;           // PC の処理中(PC / CR で区切って測り直すなど)。この間はボタンを押せない
 // 版 7: 位相の点の電流(mA の 10 倍、符号付き)と、そこから上るか(PC が換算して送る)。
@@ -323,6 +332,9 @@ String describe(const String& line) {
   if (line == "VALVE") return "バルブを動かす";
   if (line == "REMEASURE") return "測り直す";
   if (line == "STOP") return "測定停止";
+  // 版 12: DC のボタン。
+  if (line == "PHASE:DCP") return "DC+5V";
+  if (line == "PHASE:DCN") return "DC-5V";
   if (line.startsWith("PHASE:") && line.length() == 9) {
     // PHASE:PC1 → 「PC 位相1」
     return line.substring(6, 8) + " 位相" + line.charAt(8);
@@ -509,13 +521,14 @@ void handleState(const String& line) {
   if (count != PARTS || parts[0].length() != 1 || (parts[0][0] != 'L' && parts[0][0] != 'N')) return;
   int measuring = -1;
   for (int i = 0; i < PHASE_COUNT; ++i) if (parts[1] == PHASE_CODES[i]) measuring = i;
+  int measuringDcNow = parts[1] == DC_CODES[0] ? 0 : parts[1] == DC_CODES[1] ? 1 : -1;   // 版 12
   bool busy = parts[2] == "1";
   bool measuringAny = parts[1] != "-";
   int tenths[PHASE_COUNT];
   bool rising[PHASE_COUNT];
   for (int i = 0; i < PHASE_COUNT; ++i)
     if (!parsePhaseCurrent(parts[3 + i], tenths[i], rising[i])) return;
-  bool changed = panelMode != parts[0][0] || measuring != measuringPhase || measuringAny != pcMeasuring || busy != pcBusy;
+  bool changed = panelMode != parts[0][0] || measuring != measuringPhase || measuringDcNow != measuringDc || measuringAny != pcMeasuring || busy != pcBusy;
   for (int i = 0; i < PHASE_COUNT; ++i)
     changed = changed || tenths[i] != phaseTenthsMilliamps[i] || rising[i] != phaseRising[i];
   if (!changed) return;
@@ -523,6 +536,7 @@ void handleState(const String& line) {
   if (parts[0][0] == 'N' && panelMode != 'N') screen = HOME;
   panelMode = parts[0][0];
   measuringPhase = measuring;
+  measuringDc = measuringDcNow;
   pcMeasuring = measuringAny;
   pcBusy = busy;
   for (int i = 0; i < PHASE_COUNT; ++i) {
@@ -812,8 +826,9 @@ void addButton(int x, int y, int w, int h, ButtonId id, const char* label, uint1
 
 // 発振器の 6 つを、上の段に PC の 3 つ、下の段に CR の 3 つで並べる(版 8。版 6・7 は横 1 列に 4 つ)。
 // h は 1 段の高さ。PC は青、CR は紫(仮。操作の青と同じ画面には出ない)。
-void addPhaseButtons(int x, int y, int w, int h) {
-  int cw = (w - GAP * (PHASE_PER_SIDE - 1)) / PHASE_PER_SIDE;
+// columns: 横に並べる数(版 12。ちょんちょんの画面は右に DC の列を足すので 4。DC のボタンは呼び出し側が置く)。
+void addPhaseButtons(int x, int y, int w, int h, int columns = PHASE_PER_SIDE) {
+  int cw = (w - GAP * (columns - 1)) / columns;
   for (int i = 0; i < PHASE_COUNT; ++i) {
     int row = i / PHASE_PER_SIDE, col = i % PHASE_PER_SIDE;
     addButton(x + (cw + GAP) * col, y + (h + GAP) * row, cw, h, B_PHASE, phaseLabels[i], row == 0 ? C_PC : C_CR, false, i);
@@ -905,7 +920,13 @@ void layoutButtons() {
     // 下の段は横長の「ちょんちょんで合わせた」(2 つ分)と「測り直す」。取消は置かない。
     int ch = (bottom - contentTop - GAP * 2) / 3;
     int y2 = contentTop + (ch + GAP) * 2;
-    addPhaseButtons(GAP, contentTop, leftW, ch);
+    // 版 12: 発振器を 4 列の幅で並べ、右の列に DC のボタン(上の PC の段に DC+5V、下の CR の段に DC-5V。最大流量を見る)。
+    const int columns = PHASE_PER_SIDE + 1;
+    addPhaseButtons(GAP, contentTop, leftW, ch, columns);
+    int dcw = (leftW - GAP * (columns - 1)) / columns;
+    int dcx = GAP + (dcw + GAP) * PHASE_PER_SIDE;
+    addButton(dcx, contentTop, leftW - (dcx - GAP), ch, B_DC, DC_LABELS[0], C_PC, false, 0);
+    addButton(dcx, contentTop + ch + GAP, leftW - (dcx - GAP), ch, B_DC, DC_LABELS[1], C_CR, false, 1);
     int cw = (leftW - GAP * (PHASE_PER_SIDE - 1)) / PHASE_PER_SIDE;
     addButton(GAP, y2, cw * 2 + GAP, ch, B_TAP_DONE, "ちょんちょんで\n合わせた", C_DONE);
     addButton(GAP + (cw + GAP) * 2, y2, leftW - (cw + GAP) * 2, ch, B_REMEASURE, "測り直す", C_BACK);
@@ -1002,11 +1023,13 @@ void drawButton(const Button& b) {
   float textSize = b.h >= 200 || (b.id == B_THICK && b.h >= 110) ? 1.25f : 1.0f;
   // 発振器のボタンは電流の文字(例 "+25.5mA↑")が長いので、ボタンの幅に収まるまで小さくする(版 7)。
   // 4 つとも同じ大きさにする(短い "0.0mA↑" だけ大きく見えたため。2026-11-27 人の指摘)。いちばん長い名前で決める。
-  if (b.id == B_PHASE) {
+  // 版 12: ちょんちょんの画面の DC のボタンも同じ決め方(DC の名前も含めて、いちばん長い名前で 8 つとも同じ大きさ)。
+  if (b.id == B_PHASE || b.id == B_DC) {
     M5.Display.setTextSize(1.0f);
     int widest = 0;
-    for (int i = 0; i < PHASE_COUNT; ++i) {
-      const char* label = phaseLabels[i];
+    int labelCount = screen == TAP ? PHASE_COUNT + 2 : PHASE_COUNT;
+    for (int i = 0; i < labelCount; ++i) {
+      const char* label = i < PHASE_COUNT ? phaseLabels[i] : DC_LABELS[i - PHASE_COUNT];
       const char* nl = strchr(label, '\n');
       int w = nl ? max(M5.Display.textWidth(String(label).substring(0, nl - label)), M5.Display.textWidth(nl + 1))
                  : M5.Display.textWidth(label);
@@ -1020,7 +1043,7 @@ void drawButton(const Button& b) {
     if (lines > 0 && lines * textSize > roomH) textSize = (float)roomH / lines;
   }
   M5.Display.setTextSize(textSize);
-  bool measuring = b.id == B_PHASE && b.value == measuringPhase;
+  bool measuring = (b.id == B_PHASE && b.value == measuringPhase) || (b.id == B_DC && b.value == measuringDc);
   drawLabel(b.label, b.x + b.w / 2, b.y + b.h / 2 - (measuring ? 18 : 0), fg);
   M5.Display.setTextSize(1.0f);
   if (measuring) {
@@ -1225,6 +1248,8 @@ void activate(const Button& b) {
   switch (b.id) {
     // 発振器(版 6)。今の画面のまま送る(1 画面目でもノズルの画面でも同じ行。区切るかどうかは PC が決める)。
     case B_PHASE:  sendCommand(String("PHASE:") + PHASE_CODES[b.value], screen); break;
+    // DC のボタン(版 12)。位相のボタンと同じく今の画面のまま送る。
+    case B_DC:     sendCommand(String("PHASE:") + DC_CODES[b.value], screen); break;
     // バルブを動かす(版 6)。測っていれば PC が止めて保存する。操作の画面へ。
     case B_VALVE:  sendCommand("VALVE", OPS); break;
     case B_STOP:   sendCommand("STOP", HOME); break;

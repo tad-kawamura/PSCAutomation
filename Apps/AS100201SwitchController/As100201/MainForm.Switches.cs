@@ -88,7 +88,10 @@ internal sealed partial class MainForm : Form
     {
         if (_wf1973 is null) throw new InvalidOperationException("発振器（WF1973）が接続されていません。");
         int version = ++_waveformRequestVersion;
-        int phase = _switchSettings.GetPhase(pressed);
+        // DC(版 12)は位相を持たない(振幅 0V・オフセット ±5V。位相は 0 で送る)。
+        bool dc = pressed.Kind == As100201PressKind.Dc;
+        int phase = dc ? 0 : _switchSettings.GetPhase(pressed);
+        var settings = dc ? As100201WaveformSettings.Dc(pressed.Button == "PC_go") : As100201WaveformSettings.Continuous;
         string name = PanelButtonName(pressed);
         _waveformRestartInProgress = true;
         UpdateControls();
@@ -96,12 +99,12 @@ internal sealed partial class MainForm : Form
         {
             var restartTimer = System.Diagnostics.Stopwatch.StartNew();
             using var restartObservation = PcDelayObservation.Begin("WF1973.StartWithPhase:" + pressed.Line);
-            bool completed = await _wf1973.StartWithPhaseAsync(As100201WaveformSettings.Continuous, phase,
+            bool completed = await _wf1973.StartWithPhaseAsync(settings, phase,
                 () => cancel.IsCancellationRequested || version != _waveformRequestVersion || _closing || IsDisposed || Disposing);
             if (!completed || IsDisposed) return false;
             _lastWaveform = (pressed, phase);
             if (_measurementStarted) RememberMeasurementWaveform();
-            AppendLog($"WF1973 出力開始：{name}（位相 {phase}°）");
+            AppendLog(dc ? $"WF1973 出力開始：{name}（振幅 0V・オフセット {settings.OffsetVolts:+0.0;-0.0}V）" : $"WF1973 出力開始：{name}（位相 {phase}°）");
             AppendLog($"処理時間：WF1973位相再開始 = {restartTimer.Elapsed.TotalMilliseconds:F1} ms");
             // 学習モード: 押した瞬間を台帳に残す(2026-11-12。通常モードでは何もしない)。
             LearningWaveformRestarted();

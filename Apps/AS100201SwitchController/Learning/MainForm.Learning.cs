@@ -314,6 +314,9 @@ internal sealed partial class MainForm : Form
     private (string Side, string SideCode, string Phase) DescribeCurrentWaveform()
     {
         if (_lastWaveform is not (As100201Switch press, int phase)) return ("", "", "");
+        // DC(版 12、2026-12-01 人の決定): 側「DC+5V」「DC-5V」、ファイル名 DCP / DCN、位相の列は「DC」。
+        if (press.Kind == As100201PressKind.Dc)
+            return press.Button == "PC_go" ? ("DC+5V", "DCP", "DC") : ("DC-5V", "DCN", "DC");
         string side = press.Button == "PC_go" ? "PC" : "CR";
         string number = press.Kind switch { As100201PressKind.Double => "2", As100201PressKind.Triple => "3", _ => "" };   // 位相3 は版 8
         return (number.Length == 0 ? side : $"{side}（位相{number}）", side + number, phase.ToString(System.Globalization.CultureInfo.InvariantCulture));

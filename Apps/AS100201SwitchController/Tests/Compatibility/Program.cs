@@ -62,7 +62,17 @@ internal static class Program
             ":SOURce:VOLTage:OFFSet 0", ":SOURce:PHASe:INITiate", ":OUTPut:STATe ON",
             ":SOURce:VOLTage 10.2;PHASe 140;FREQuency:FIXed 0.02",
             ":SOURce:VOLTage:OFFSet 0", ":SOURce:PHASe:INITiate" }), "waveform sequence or output toggling changed");
-        Pass("PC/CR command order (default phases 0° / 140°), invariant numbers, repeated restart without OFF/ON");
+        // 版 12(2026-12-01): DC のボタンは振幅 0V・オフセット ±5V を同じ手順で送り、次の位相のボタンで三角波に戻る。
+        fake.Commands.Clear();
+        Check(await wf.StartWithPhaseAsync(As100201WaveformSettings.Dc(true), 0, () => false) &&
+            await wf.StartWithPhaseAsync(As100201WaveformSettings.Dc(false), 0, () => false) &&
+            await wf.StartWithPhaseAsync(As100201WaveformSettings.Continuous, As100201WaveformSettings.PcPhaseDegrees, () => false), "DC restart failed");
+        Check(fake.Commands.SequenceEqual(new[] {
+            ":SOURce:VOLTage 0;PHASe 0;FREQuency:FIXed 0.02", ":SOURce:VOLTage:OFFSet 5", ":SOURce:PHASe:INITiate",
+            ":SOURce:VOLTage 0;PHASe 0;FREQuency:FIXed 0.02", ":SOURce:VOLTage:OFFSet -5", ":SOURce:PHASe:INITiate",
+            ":SOURce:VOLTage 10.2;PHASe 0;FREQuency:FIXed 0.02", ":SOURce:VOLTage:OFFSet 0", ":SOURce:PHASe:INITiate" }),
+            "DC command sequence: " + string.Join(" | ", fake.Commands));
+        Pass("PC/CR command order (default phases 0° / 140°), invariant numbers, repeated restart without OFF/ON; DC +-5 V as 0 Vpp + offset, back to triangle (v12)");
 
         for (int boundary = 1; boundary <= 3; boundary++)
         {

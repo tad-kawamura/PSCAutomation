@@ -71,7 +71,8 @@ internal readonly record struct As100201PanelCommand(
     public const string NozzleCheckedText = "見ただけ（動かしていない）";
     // 発振器のボタンの名前(版 6)。PC の画面の位相 4 つ(PC 1 回押し・2 回押し・CR 1 回押し・2 回押しだった欄)に当たる。
     // 版 8(2026-12-01): 位相3(PC3 / CR3。立ち上がりの帰りを見る)を足した。
-    public static readonly string[] PhaseButtons = ["PC1", "PC2", "PC3", "CR1", "CR2", "CR3"];
+    // 版 12(2026-12-01): DC のボタン DCP(+5V・+30mA 固定)/ DCN(-5V・-30mA 固定)を足した(ちょんちょんの画面。最大流量を見る)。
+    public static readonly string[] PhaseButtons = ["PC1", "PC2", "PC3", "CR1", "CR2", "CR3", "DCP", "DCN"];
 
     // 測定中に動かした(パネルを押す前に、測定したまま手を動かした)印が付いている(版 5)。
     public bool Moved { get; init; }
@@ -117,6 +118,8 @@ internal readonly record struct As100201PanelCommand(
         "CR2" => new As100201Switch("CR_go_2", "CR_go", As100201PressKind.Double),
         "PC3" => new As100201Switch("PC_go_3", "PC_go", As100201PressKind.Triple),
         "CR3" => new As100201Switch("CR_go_3", "CR_go", As100201PressKind.Triple),
+        "DCP" => new As100201Switch("PC_dc", "PC_go", As100201PressKind.Dc),
+        "DCN" => new As100201Switch("CR_dc", "CR_go", As100201PressKind.Dc),
         _ => throw new InvalidOperationException("発振器のボタンの行ではありません: " + Line)
     };
 
@@ -147,7 +150,12 @@ internal readonly record struct As100201PanelCommand(
         }
     }
 
-    public static string PhaseDisplayName(string button) => button.Length == 3 ? $"{button[..2]} 位相{button[2]}" : button;
+    public static string PhaseDisplayName(string button) => button switch
+    {
+        "DCP" => "DC+5V",
+        "DCN" => "DC-5V",
+        _ => button.Length == 3 ? $"{button[..2]} 位相{button[2]}" : button
+    };
 
     public static As100201PanelCommand Parse(string line) =>
         TryParse(line, out var result) ? result : throw new FormatException("タッチパネルの操作の行ではありません: " + line);

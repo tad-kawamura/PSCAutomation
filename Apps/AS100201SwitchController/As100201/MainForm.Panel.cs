@@ -63,7 +63,9 @@ internal sealed partial class MainForm : Form
     }
 
     // 発振器のボタンの名前(PC1 など)。今までのスイッチ名の 1 回押し・2 回押しに当たる。
+    // DC(版 12)は DCP(+5V)/ DCN(-5V)。
     private static string PanelButtonCode(As100201Switch press) =>
+        press.Kind == As100201PressKind.Dc ? (press.Button == "PC_go" ? "DCP" : "DCN") :
         (press.Button == "PC_go" ? "PC" : "CR") + press.Kind switch
         {
             As100201PressKind.Double => "2",

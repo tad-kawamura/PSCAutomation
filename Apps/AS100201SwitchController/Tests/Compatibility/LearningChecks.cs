@@ -45,7 +45,7 @@ internal static class LearningChecks
         // 並べる行は全部パネルの行として読め、重複がない(版 11: 発振器 6・バルブを動かす・着磁 1・減磁 4(しっかり・ちょんちょん 3)・ノズル 8・測り直す・
         // スペーサー 4・完了・取消・測定停止)。
         var lines = As100201VirtualPanelLink.AllCommands.Select(c => c.Line).ToList();
-        Check(lines.Count == 28 && lines.Distinct().Count() == 28 && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:NA") &&
+        Check(lines.Count == 30 && lines.Distinct().Count() == 30 && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:NA") &&
             lines[0] == "PHASE:PC1" && lines.Contains("VALVE") && lines.Contains("REMEASURE") &&
             lines[^3] == "DONE" && lines[^2] == "UNDO" && lines[^1] == "STOP", "virtual panel command list");
         Check(!link.Press("ACT:MAG") && received.Count == 0, "pressed before connection");
@@ -132,6 +132,13 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("PHASE:PC3", out c) && c.ToSwitch() is { Button: "PC_go", Kind: As100201PressKind.Triple } && c.DisplayName == "PC 位相3" &&
             As100201PanelCommand.TryParse("PHASE:CR3", out c) && c.ToSwitch() is { Button: "CR_go", Kind: As100201PressKind.Triple } && c.DisplayName == "CR 位相3" &&
             As100201SwitchSettings.Defaults.GetPhase(c.ToSwitch()) == 189, "PHASE PC3 / CR3");
+        // 版 12: DC のボタン(最大流量を見る。振幅 0V・オフセット ±5V = ±30mA)。位相は持たない。
+        Check(As100201PanelCommand.TryParse("PHASE:DCP", out c) && c.Kind == As100201PanelCommandKind.Phase && c.DisplayName == "DC+5V" &&
+            c.ToSwitch() is { Button: "PC_go", Kind: As100201PressKind.Dc, DisplayName: "DC+5V" } &&
+            As100201PanelCommand.TryParse("PHASE:DCN", out c) && c.DisplayName == "DC-5V" && c.ToSwitch() is { Button: "CR_go", Kind: As100201PressKind.Dc, DisplayName: "DC-5V" },
+            "PHASE DCP / DCN");
+        Check(As100201WaveformSettings.Dc(true) is { AmplitudeVpp: 0, OffsetVolts: 5.0 } && As100201WaveformSettings.Dc(false) is { AmplitudeVpp: 0, OffsetVolts: -5.0 } &&
+            As100201WaveformSettings.DcVolts * As100201WaveformSettings.MilliampsPerVolt == 30, "DC settings (0 Vpp, +-5 V = +-30 mA)");
         Check(As100201PanelCommand.TryParse("VALVE", out c) && c.Kind == As100201PanelCommandKind.Valve && c.DisplayName == "バルブを動かす", "VALVE");
         Check(As100201PanelCommand.TryParse("REMEASURE", out c) && c.Kind == As100201PanelCommandKind.Remeasure && c.DisplayName == "測り直す", "REMEASURE");
         Check(As100201PanelCommand.TryParse("STOP", out c) && c.Kind == As100201PanelCommandKind.Stop && c.DisplayName == "測定停止", "STOP");
@@ -149,7 +156,7 @@ internal static class LearningChecks
             "ACT:NOZZLE:P", "ACT:NOZZLE:X:START", "ACT:NOZZLE:P:start", "ACT:NOZZLE:P:START:1",
             "ACT:NOZZLE:P:UP", "ACT:SPACER:P", "ACT:SPACER:P:UP", "ACT:SPACER:R:DOWN", "ACT:SPACER:P:IN:0.450:0", "ACT:SPACER:P:UP:0.45:0", "ACT:SPACER:P:UP:.4500:0",
             "ACT:SPACER:P:UP:0.450", "ACT:SPACER:P:UP:0.450:2", "ACT:SPACER:P:UP:0.450:+0", "ACT:SPACER:P:UP:0.450:na", "ACT:SPACER:P:UP:0.450:+2:1",
-            "act:mag", "DONE ", "UNDO:1", "HOLD", "HOLD:1", "PC_go", "PHASE:", "PHASE:PC4", "PHASE:CR0", "PHASE:pc1", "PHASE:PC1:NOZZLE", "VALVE:1", "STOP ", "REMEASURE:PC1",
+            "act:mag", "DONE ", "UNDO:1", "HOLD", "HOLD:1", "PC_go", "PHASE:", "PHASE:PC4", "PHASE:CR0", "PHASE:DC", "PHASE:DCX", "PHASE:dcp", "PHASE:pc1", "PHASE:PC1:NOZZLE", "VALVE:1", "STOP ", "REMEASURE:PC1",
             "DIAG_FRAME:1:250", "AS100201_PANEL_READY:1", "" })
             Check(!As100201PanelCommand.TryParse(bad, out _), "accepted bad panel line: " + bad);
         Check(As100201PanelProtocol.Ack(As100201PanelCommand.Parse("ACT:NOZZLE:P:START")) == "ACK:ACT:NOZZLE:P:START", "ACK format");
@@ -178,7 +185,9 @@ internal static class LearningChecks
         // 版 8(2026-12-01、位相3 を足し STATE: の電流が 6 つになった)。版 7 までのスケッチは書き込み直しを求める。
         // 版 10(2026-12-01、ノズルの確認の画面。PC が NOZZLECHECK: を送る)。版 9 までのスケッチは書き込み直しを求める。
         // 版 11(2026-12-01、ちょんちょんの画面)。版 10 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:11") is null, "panel version 11 rejected");
+        // 版 12(2026-12-01、ちょんちょんの画面に DC のボタン)。版 11 までのスケッチは書き込み直しを求める。
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:12") is null, "panel version 12 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:11")?.Contains("版 11") == true, "panel version 11 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:10")?.Contains("版 10") == true, "panel version 10 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:9")?.Contains("版 9") == true, "panel version 9 accepted");
         Check(As100201PanelProtocol.NozzleCheck(true, false) == "NOZZLECHECK:1:0" && As100201PanelProtocol.NozzleCheck(false, true) == "NOZZLECHECK:0:1",
@@ -766,7 +775,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:11";
+        public string HelloReply = "AS100201_PANEL_READY:12";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -843,7 +852,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:11";
+        link.HelloReply = "AS100201_PANEL_READY:12";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }

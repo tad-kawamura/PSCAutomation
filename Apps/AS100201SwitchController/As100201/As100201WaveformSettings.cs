@@ -20,6 +20,11 @@ internal static class As100201WaveformSettings
     public const double AmplitudeVpp = 10.2;
     public const double FrequencyHz = 0.02;
     public const double OffsetVolts = 0;
+    // DC のボタン(版 12、2026-12-01 人の要望。最大流量を見る): 振幅 0V・オフセット ±5V(= ±30mA 固定)。
+    // WF1973 は DC の形にしなくても、振幅 0V とオフセットで直流を出せる(人の説明。SDG1032X とは違う)。三角波のまま送るので、
+    // 次に位相のボタンを押せば振幅とオフセットを送り直して三角波に戻る。
+    public const double DcVolts = 5.0;
+    public static GeneratorContinuousSettings Dc(bool positive) => new(0, FrequencyHz, positive ? DcVolts : -DcVolts);
 
     // 指令の電圧から電流への換算(2026-11-27 人。5V = 30mA。雛形の「電流モニタ」CH の換算と同じ)。
     // タッチパネルの発振器のボタンに、位相の代わりに電流で出すのに使う(位相の入力・台帳は ° のまま)。

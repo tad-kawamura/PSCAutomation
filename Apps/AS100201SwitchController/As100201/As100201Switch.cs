@@ -6,6 +6,9 @@ internal enum As100201PressKind
     Double,
     // 位相3(版 8、2026-12-01)。Tab5 のボタンだけにある(Arduino のスイッチには無い)
     Triple,
+    // DC(版 12、2026-12-01 人の要望。最大流量を見る)。振幅 0V・オフセット ±5V(±30mA 固定)。Tab5 のちょんちょんの画面だけにある。
+    // Button が PC_go なら +5V、CR_go なら -5V。位相は持たない
+    Dc,
     // 2 回押しの後に続けて押された分。ログだけに残す。
     Extra
 }
@@ -24,6 +27,7 @@ internal readonly record struct As100201Switch(string Line, string Button, As100
     {
         As100201PressKind.Double => Button + "（2回押し）",
         As100201PressKind.Triple => Button + "（位相3）",
+        As100201PressKind.Dc => Button == "PC_go" ? "DC+5V" : "DC-5V",
         As100201PressKind.Extra => Button + "（続けての押下）",
         _ => Button
     };
