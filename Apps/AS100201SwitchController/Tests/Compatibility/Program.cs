@@ -58,7 +58,7 @@ internal static class Program
         Check(await wf.StartWithPhaseAsync(As100201WaveformSettings.Continuous, As100201WaveformSettings.PcPhaseDegrees, () => false), "PC restart failed");
         Check(await wf.StartWithPhaseAsync(As100201WaveformSettings.Continuous, As100201WaveformSettings.CrPhaseDegrees, () => false), "CR restart failed");
         Check(fake.Commands.SequenceEqual(new[] {
-            ":SOURce:VOLTage 10.2;PHASe 0;FREQuency:FIXed 0.02",
+            ":SOURce:VOLTage 10.2;PHASe 350;FREQuency:FIXed 0.02",
             ":SOURce:VOLTage:OFFSet 0", ":SOURce:PHASe:INITiate", ":OUTPut:STATe ON",
             ":SOURce:VOLTage 10.2;PHASe 140;FREQuency:FIXed 0.02",
             ":SOURce:VOLTage:OFFSet 0", ":SOURce:PHASe:INITiate" }), "waveform sequence or output toggling changed");
@@ -78,9 +78,9 @@ internal static class Program
             ":SOURce:VOLTage 0;PHASe 0;FREQuency:FIXed 0.02", ":SOURce:VOLTage:OFFSet 5", ":SOURce:PHASe:INITiate",
             ":SOURce:VOLTage 0;PHASe 0;FREQuency:FIXed 0.02", ":SOURce:VOLTage:OFFSet -5", ":SOURce:PHASe:INITiate",
             ":SOURce:VOLTage 0;PHASe 0;FREQuency:FIXed 0.02", ":SOURce:VOLTage:OFFSet 0", ":SOURce:PHASe:INITiate",
-            ":SOURce:VOLTage 10.2;PHASe 0;FREQuency:FIXed 0.02", ":SOURce:VOLTage:OFFSet 0", ":SOURce:PHASe:INITiate" }),
+            ":SOURce:VOLTage 10.2;PHASe 350;FREQuency:FIXed 0.02", ":SOURce:VOLTage:OFFSet 0", ":SOURce:PHASe:INITiate" }),
             "DC command sequence: " + string.Join(" | ", fake.Commands));
-        Pass("PC/CR command order (default phases 0° / 140°), invariant numbers, repeated restart without OFF/ON; DC +-5 V as 0 Vpp + offset, back to triangle (v12)");
+        Pass("PC/CR command order (default phases 350° / 140°), invariant numbers, repeated restart without OFF/ON; DC +-5 V as 0 Vpp + offset, back to triangle (v12)");
 
         for (int boundary = 1; boundary <= 3; boundary++)
         {
@@ -199,10 +199,10 @@ internal static class Program
         Pass("sketch version check: only AS100201_READY:2 is accepted");
 
         var d = As100201SwitchSettings.Defaults;
-        Check(d.DoubleWaitMilliseconds == 250 && d.PcSinglePhaseDegrees == 0 && d.PcDoublePhaseDegrees == 75 &&
+        Check(d.DoubleWaitMilliseconds == 250 && d.PcSinglePhaseDegrees == 350 && d.PcDoublePhaseDegrees == 72 &&
             d.CrSinglePhaseDegrees == 140 && d.CrDoublePhaseDegrees == 250 &&
             d.PcTriplePhaseDegrees == 171 && d.CrTriplePhaseDegrees == 189, "defaults changed");
-        Check(d.GetPhase(As100201Switch.Parse("PC_go")) == 0 && d.GetPhase(As100201Switch.Parse("PC_go_2")) == 75 &&
+        Check(d.GetPhase(As100201Switch.Parse("PC_go")) == 350 && d.GetPhase(As100201Switch.Parse("PC_go_2")) == 72 &&
             d.GetPhase(As100201Switch.Parse("CR_go")) == 140 && d.GetPhase(As100201Switch.Parse("CR_go_2")) == 250, "phase selection");
         try { d.GetPhase(As100201Switch.Parse("F8")); throw new Exception("F8 has phase"); }
         catch (ArgumentOutOfRangeException) { }
@@ -210,7 +210,7 @@ internal static class Program
         var normalized = (d with { DoubleWaitMilliseconds = 10, CrDoublePhaseDegrees = 360, PcDoublePhaseDegrees = 90 }).Normalize(problems);
         Check(problems.Count == 2 && normalized.DoubleWaitMilliseconds == 250 && normalized.CrDoublePhaseDegrees == 250 &&
             normalized.PcDoublePhaseDegrees == 90, "out-of-range values not reset individually");
-        Pass("settings defaults (0.25 s, 0/75, 140/250), phase selection, out-of-range reset per item");
+        Pass("settings defaults (0.25 s, 350/72, 140/250), phase selection, out-of-range reset per item");
 
         string root = Path.Combine(Path.GetTempPath(), "AS100201DoublePressTest_" + Guid.NewGuid().ToString("N"));
         try
@@ -226,7 +226,7 @@ internal static class Program
             Check(store.Load(out message) == d && message?.Contains("読めない") == true, "broken file not reported");
             File.WriteAllText(store.PrimaryPath, "{\"DoubleWaitMilliseconds\": 5000, \"CrSinglePhaseDegrees\": 170}");
             var partial = store.Load(out message);
-            Check(partial.DoubleWaitMilliseconds == 250 && partial.CrSinglePhaseDegrees == 170 && partial.PcDoublePhaseDegrees == 75 &&
+            Check(partial.DoubleWaitMilliseconds == 250 && partial.CrSinglePhaseDegrees == 170 && partial.PcDoublePhaseDegrees == 72 &&
                 message?.Contains("範囲外") == true, "partial or out-of-range file");
 
             // exe の隣に書けないとき(ここではフォルダーが無い)は LOCALAPPDATA 側へ。新しい方を読む。
@@ -247,7 +247,7 @@ internal static class Program
         Check(await wf.StartWithPhaseAsync(As100201WaveformSettings.Continuous, d.GetPhase(As100201Switch.Parse("PC_go_2")), () => false), "PC double failed");
         Check(await wf.StartWithPhaseAsync(As100201WaveformSettings.Continuous, d.GetPhase(As100201Switch.Parse("CR_go_2")), () => false), "CR double failed");
         Check(fake.Commands.SequenceEqual(new[] {
-            ":SOURce:VOLTage 10.2;PHASe 75;FREQuency:FIXed 0.02",
+            ":SOURce:VOLTage 10.2;PHASe 72;FREQuency:FIXed 0.02",
             ":SOURce:VOLTage:OFFSet 0", ":SOURce:PHASe:INITiate", ":OUTPut:STATe ON",
             ":SOURce:VOLTage 10.2;PHASe 250;FREQuency:FIXed 0.02",
             ":SOURce:VOLTage:OFFSet 0", ":SOURce:PHASe:INITiate" }), "double-press restart sequence");
