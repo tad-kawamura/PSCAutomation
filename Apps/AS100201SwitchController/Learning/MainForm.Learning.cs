@@ -287,6 +287,7 @@ internal sealed partial class MainForm : Form
             string trigger = command switch
             {
                 { NozzleStep: As100201NozzleStep.Aligned } => As100201LearningSession.StopByAligned,
+                { NozzleStep: As100201NozzleStep.Checked } => As100201LearningSession.StopByChecked,
                 { Kind: As100201PanelCommandKind.NozzleCancel } => As100201LearningSession.StopByNozzleBack,
                 _ => As100201LearningSession.StopByPanel
             };

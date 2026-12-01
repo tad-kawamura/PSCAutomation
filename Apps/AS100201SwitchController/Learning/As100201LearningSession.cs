@@ -36,6 +36,7 @@ internal sealed class As100201LearningSession
     public const string StopByValve = "バルブを動かす";
     public const string StopByRemeasure = "測り直す";
     public const string StopByAligned = "合わせた";
+    public const string StopByChecked = "見ただけ";   // 版 9
     public const string StopByNozzleBack = "戻る";
     // Tab5 の「測定停止」(版 6 は通常モードだけ。版 7 で学習モードの 1 画面目にも置いた。2026-11-27 人の決定)。
     public const string StopByPanelStop = "Tab5 の測定停止";
@@ -404,9 +405,11 @@ internal sealed class As100201LearningSession
         var notes = new List<string>();
         // 版 6: ノズルの段階(合わせ始め / 合わせた)を備考の先頭に書く。かかった時間は 2 行の日時の差で、画面には出さない。
         if (command.NozzleStepText.Length > 0) notes.Add(command.NozzleStepText);
-        bool alignedOwnNozzle = command.NozzleStep == As100201NozzleStep.Aligned &&
+        // 「見ただけ」(版 9)も「合わせた」と同じく、合わせている状態を終える(取り消すと合わせている状態に戻る)。
+        bool endsNozzle = command.NozzleStep is As100201NozzleStep.Aligned or As100201NozzleStep.Checked;
+        bool alignedOwnNozzle = endsNozzle &&
             _nozzleStart is { } open && open.Row.Operation == command.OperationText;
-        if (command.NozzleStep == As100201NozzleStep.Aligned && _nozzleStart is null) notes.Add("合わせ始め なし");
+        if (endsNozzle && _nozzleStart is null) notes.Add("合わせ始め なし");
         var endedNozzle = _nozzleStart;
         if (!alignedOwnNozzle) EndNozzleWithoutAligned(notes);
         bool cancelsDone = Completed;

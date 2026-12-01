@@ -45,7 +45,7 @@ internal static class LearningChecks
         // 並べる行は全部パネルの行として読め、重複がない(版 8: 発振器 6・バルブを動かす・着磁 1・減磁 2・ノズル 6・測り直す・
         // スペーサー 4・完了・取消・測定停止)。
         var lines = As100201VirtualPanelLink.AllCommands.Select(c => c.Line).ToList();
-        Check(lines.Count == 24 && lines.Distinct().Count() == 24 && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:NA") &&
+        Check(lines.Count == 26 && lines.Distinct().Count() == 26 && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:NA") &&
             lines[0] == "PHASE:PC1" && lines.Contains("VALVE") && lines.Contains("REMEASURE") &&
             lines[^3] == "DONE" && lines[^2] == "UNDO" && lines[^1] == "STOP", "virtual panel command list");
         Check(!link.Press("ACT:MAG") && received.Count == 0, "pressed before connection");
@@ -117,6 +117,10 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("PHASE:CR2", out c) && c.ToSwitch() is { Button: "CR_go", Kind: As100201PressKind.Double } && c.DisplayName == "CR 位相2", "PHASE CR2");
         Check(As100201PanelCommand.TryParse("PHASE:PC2", out c) && c.ToSwitch().Kind == As100201PressKind.Double &&
             As100201PanelCommand.TryParse("PHASE:CR1", out c) && c.ToSwitch() is { Button: "CR_go", Kind: As100201PressKind.Single }, "PHASE PC2 / CR1");
+        // 版 9: ノズルの「見ただけ」(動かしていない)。
+        Check(As100201PanelCommand.TryParse("ACT:NOZZLE:R:CHECK", out c) && c.Kind == As100201PanelCommandKind.Operation &&
+            c.Operation == As100201Operation.NozzleR && c.NozzleStep == As100201NozzleStep.Checked &&
+            c.DisplayName == "ノズル R 側（見ただけ（動かしていない））", "NOZZLE R CHECK");
         // 版 8: 位相3(立ち上がりの帰りを見る)。
         Check(As100201PanelCommand.TryParse("PHASE:PC3", out c) && c.ToSwitch() is { Button: "PC_go", Kind: As100201PressKind.Triple } && c.DisplayName == "PC 位相3" &&
             As100201PanelCommand.TryParse("PHASE:CR3", out c) && c.ToSwitch() is { Button: "CR_go", Kind: As100201PressKind.Triple } && c.DisplayName == "CR 位相3" &&
@@ -165,7 +169,8 @@ internal static class LearningChecks
         Check(As100201PanelProtocol.Last(null) == "LAST:", "LAST none");
         // 版 6(2026-11-27、Arduino のスイッチを Tab5 にまとめた)。版 5 までのスケッチは書き込み直しを求める。
         // 版 8(2026-12-01、位相3 を足し STATE: の電流が 6 つになった)。版 7 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:8") is null, "panel version 8 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:9") is null, "panel version 9 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:8")?.Contains("版 8") == true, "panel version 8 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:7")?.Contains("版 7") == true, "panel version 7 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:6")?.Contains("版 6") == true, "panel version 6 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:5")?.Contains("版 5") == true, "panel version 5 accepted");
@@ -472,6 +477,22 @@ internal static class LearningChecks
         var startP = As100201PanelCommand.Parse("ACT:NOZZLE:P:START");
         var doneP = As100201PanelCommand.Parse("ACT:NOZZLE:P:DONE");
         var undo = As100201PanelCommand.Parse("UNDO");
+        // 版 9: 「見ただけ」は「合わせた」と同じく合わせている状態を終え、備考は「見ただけ（動かしていない）」。取り消すと合わせている状態に戻る。
+        {
+            var (c, cLedger, _, _, _) = NewSession(new DateTime(2026, 12, 1, 10, 0, 0), []);
+            var checkR = As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK");
+            Check(c.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:START")) == "ACK:ACT:NOZZLE:R:START" && c.AligningNozzleSide == 'R', "check: start");
+            c.MeasurementStopped("CR", "CR", "140", As100201LearningSession.StopByChecked);
+            c.MeasurementCompleted("CR", "CR", "140");
+            Check(cLedger.Rows[^1] is { Kind: As100201LedgerEventKind.Measurement, StopTrigger: "見ただけ" }, "check: stop trigger");
+            Check(c.HandleCommand(checkR) == "ACK:ACT:NOZZLE:R:CHECK" &&
+                cLedger.Rows[^1] is { Kind: As100201LedgerEventKind.Operation, Operation: "ノズル R", Note: "見ただけ（動かしていない）" } &&
+                c.AligningNozzleSide is null && c.OperationCount == 2, "check row: " + cLedger.Rows[^1].Note);
+            Check(c.HandleCommand(undo) == "ACK:UNDO" && c.AligningNozzleSide == 'R', "undo check reopens");
+            Check(c.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK")) == "ACK:ACT:NOZZLE:P:CHECK" &&
+                cLedger.Rows[^1].Note == "見ただけ（動かしていない）、ノズル R の合わせた なし",
+                "check of the other side: " + cLedger.Rows[^1].Note);
+        }
         s.MeasurementStopped("PC", "PC", "0", As100201LearningSession.StopByValve);
         s.MeasurementCompleted("PC", "PC", "0");
         Check(ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Measurement, StopTrigger: "バルブを動かす" }, "valve stop trigger");
@@ -637,7 +658,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:8";
+        public string HelloReply = "AS100201_PANEL_READY:9";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -709,12 +730,12 @@ internal static class LearningChecks
         Check(link.Requests.Count == 2 && panel.IsConnected && !panel.InputReady && statuses[^1].Contains("再接続"), "reconnect not attempted");
         // 版違いの応答は接続エラー(つなぎ直して版を見る)。
         link.Drop();
-        link.HelloReply = "AS100201_PANEL_READY:9";
+        link.HelloReply = "AS100201_PANEL_READY:7";
         await Task.Delay(2100);
         await panel.MaintainAsync();
-        Check(!panel.IsConnected && statuses[^1].Contains("版 9"), "wrong version accepted");
+        Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:8";
+        link.HelloReply = "AS100201_PANEL_READY:9";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }

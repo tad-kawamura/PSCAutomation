@@ -39,12 +39,14 @@ internal enum As100201NozzleStep
     // ノズル P 側(R 側)を選んだ = 合わせ始め
     Start,
     // 「P 側の立ち上がりを合わせた」
-    Aligned
+    Aligned,
+    // 「見ただけ（動かしていない）」(版 9、2026-12-01 人の要望)。ノズルの位置を確かめただけで、ノズルは動かしていない
+    Checked
 }
 
 // タッチパネル(M5Stack Tab5)から届く確定済みの 1 行(SPEC_調整操作の記録.md「タッチパネルとのやり取り」「版 6 の変更」)。
 // 2 画面目以降の選択と取消の確認はパネルの中で完結し、PC には確定した 1 行だけが届く。
-//   ACT:MAG / ACT:DEMAG:FULL|TAP / ACT:NOZZLE:P|R:START|DONE / ACT:SPACER:P|R:UP|DOWN:<厚さ>:<差> / DONE / UNDO
+//   ACT:MAG / ACT:DEMAG:FULL|TAP / ACT:NOZZLE:P|R:START|DONE|CHECK(CHECK は版 9)/ ACT:SPACER:P|R:UP|DOWN:<厚さ>:<差> / DONE / UNDO
 //   PHASE:PC1|PC2|PC3|CR1|CR2|CR3(位相3 は版 8) / VALVE / REMEASURE / STOP / ACT:NOZZLE:P|R:CANCEL
 // 版 3(2026-11-13、人の指示): スペーサーは向きのあとに厚さ(箱の表示、mm。例 0.450)と、表示との差(μm。例 +2 / -1 / 0、
 // 測っていなければ NA)を選ぶ。台帳に書く言葉(操作・方向・程度・厚さ)はここで決める。スペーサーの差は「程度」の列に書く。
@@ -63,6 +65,7 @@ internal readonly record struct As100201PanelCommand(
     // 台帳の「備考」に書くノズルの段階(版 6)。
     public const string NozzleStartText = "合わせ始め";
     public const string NozzleAlignedText = "合わせた";
+    public const string NozzleCheckedText = "見ただけ（動かしていない）";
     // 発振器のボタンの名前(版 6)。PC の画面の位相 4 つ(PC 1 回押し・2 回押し・CR 1 回押し・2 回押しだった欄)に当たる。
     // 版 8(2026-12-01): 位相3(PC3 / CR3。立ち上がりの帰りを見る)を足した。
     public static readonly string[] PhaseButtons = ["PC1", "PC2", "PC3", "CR1", "CR2", "CR3"];
@@ -98,6 +101,7 @@ internal readonly record struct As100201PanelCommand(
     {
         As100201NozzleStep.Start => NozzleStartText,
         As100201NozzleStep.Aligned => NozzleAlignedText,
+        As100201NozzleStep.Checked => NozzleCheckedText,
         _ => ""
     };
 
@@ -184,14 +188,20 @@ internal readonly record struct As100201PanelCommand(
                 result = new(line, As100201PanelCommandKind.Operation, As100201Operation.Demagnetize, "",
                     parts[2] == "FULL" ? "しっかり" : "ちょんちょん") { PhaseButton = "" };
                 return true;
-            case "NOZZLE" when parts.Length == 4 && parts[2] is "P" or "R" && parts[3] is "START" or "DONE" or "CANCEL":
+            // 版 9: CHECK(見ただけ。ノズルは動かしていない)を足した。
+            case "NOZZLE" when parts.Length == 4 && parts[2] is "P" or "R" && parts[3] is "START" or "DONE" or "CHECK" or "CANCEL":
                 var operation = parts[2] == "P" ? As100201Operation.NozzleP : As100201Operation.NozzleR;
                 result = parts[3] == "CANCEL"
                     ? new(line, As100201PanelCommandKind.NozzleCancel, operation, "", "") { PhaseButton = "" }
                     : new(line, As100201PanelCommandKind.Operation, operation, "", "")
                     {
                         PhaseButton = "",
-                        NozzleStep = parts[3] == "START" ? As100201NozzleStep.Start : As100201NozzleStep.Aligned
+                        NozzleStep = parts[3] switch
+                        {
+                            "START" => As100201NozzleStep.Start,
+                            "CHECK" => As100201NozzleStep.Checked,
+                            _ => As100201NozzleStep.Aligned
+                        }
                     };
                 return true;
             case "SPACER" when parts.Length == 6 && parts[2] is "P" or "R" && parts[3] is "UP" or "DOWN" &&

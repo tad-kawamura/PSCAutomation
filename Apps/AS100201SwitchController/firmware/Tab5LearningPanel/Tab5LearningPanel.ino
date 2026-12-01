@@ -69,13 +69,18 @@
 //   - シリアル番号が入っていない間(PC が LAST:X: で知らせている間)はボタンを出さず、画面いっぱいに
 //     「シリアル番号を入れてください」を出す(serialMissingShown)。番号が入ると 1 画面目に戻る
 //
+// 版 9(2026-12-01、人の要望): ノズルの画面に「見ただけ」(ノズルは動かしていない)を足す
+//   - 「合わせた」は動かしたという意味になる。確かめただけのときは「見ただけ」を押す(ACT:NOZZLE:P|R:CHECK)。
+//     PC は「合わせた」と同じく測っていれば止めて保存し、操作の行(備考「見ただけ（動かしていない）」)を書く。1 画面目へ戻る
+//   - ノズルの画面の下の段は「合わせた」「見ただけ」「測り直す」の 3 つ
+//
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
 //   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:7 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
 //   パネル → PC  PHASE:PC1|PC2|PC3|CR1|CR2|CR3 / VALVE / REMEASURE / STOP(版 6。位相3 は版 8。返事 ACK は表示しない)
-//   パネル → PC  ACT:MAG / ACT:DEMAG:FULL|TAP / ACT:NOZZLE:P|R:START|DONE|CANCEL / ACT:SPACER:P|R:UP|DOWN:<厚さ>:<差> / DONE / UNDO
+//   パネル → PC  ACT:MAG / ACT:DEMAG:FULL|TAP / ACT:NOZZLE:P|R:START|DONE|CHECK|CANCEL(CHECK は版 9)/ ACT:SPACER:P|R:UP|DOWN:<厚さ>:<差> / DONE / UNDO
 //               操作の行には、後ろに :MOVED(測定中に動かした)が付くことがある(版 5。戻る CANCEL には付かない)
 //   パネル → PC  HOME / SELECT / NOZZLE:P / NOZZLE:R   画面の位置(1 画面目 / 操作を選んでいる途中 / ノズルの画面。返事なし)
 //   PC → パネル  ACK:<受け取った行> / NAK:<理由>(理由は日本語 UTF-8)
@@ -101,7 +106,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:8";   // 版 8。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:9";   // 版 9。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -177,7 +182,7 @@ enum ButtonId : uint8_t {
   B_NONE, B_MAG, B_DEMAG, B_NOZ_P, B_NOZ_R, B_SPC_P, B_SPC_R, B_DONE, B_UNDO,
   B_BACK, B_FULL, B_TAP, B_UP, B_DOWN, B_YES, B_NO,
   B_TAB, B_THICK, B_DIFF, B_NOT_MEASURED, B_MOVED,
-  B_PHASE, B_VALVE, B_STOP, B_ALIGNED, B_REMEASURE
+  B_PHASE, B_VALVE, B_STOP, B_ALIGNED, B_REMEASURE, B_CHECKED
 };
 
 // 発振器のボタン(版 6)。PHASE:<名前> で送る。位相の値は PC が STATE: で知らせる(PC の画面の位相の欄)。
@@ -303,6 +308,7 @@ String describe(const String& line) {
     // ACT:NOZZLE:<P|R>:<START|DONE|CANCEL>(版 6)
     char s = line.charAt(11);
     if (line.endsWith(":DONE")) return String(s) + " 側の立ち上がりを合わせた";
+    if (line.endsWith(":CHECK")) return String("ノズル ") + s + " 側（見ただけ）";
     if (line.endsWith(":CANCEL")) return String("ノズル ") + s + " 側（戻る）";
     return String("ノズル ") + s + " 側（合わせ始め）";
   }
@@ -807,10 +813,11 @@ void layoutButtons() {
     int ch = (bottom - contentTop - GAP * 2) / 3;
     int y2 = contentTop + (ch + GAP) * 2;
     addPhaseButtons(GAP, contentTop, leftW, ch);
+    // 版 9: 下の段は「合わせた」(動かした)・「見ただけ」(動かしていない)・「測り直す」。
     int cw = (leftW - GAP * (PHASE_PER_SIDE - 1)) / PHASE_PER_SIDE;
-    int alignedW = cw * 2 + GAP;
-    addButton(GAP, y2, alignedW, ch, B_ALIGNED, side == 'P' ? "P 側の立ち上がりを\n合わせた" : "R 側の立ち上がりを\n合わせた", C_DONE);
-    addButton(GAP + alignedW + GAP, y2, leftW - alignedW - GAP, ch, B_REMEASURE, "測り直す", C_BACK);
+    addButton(GAP, y2, cw, ch, B_ALIGNED, side == 'P' ? "P 側を\n合わせた" : "R 側を\n合わせた", C_DONE);
+    addButton(GAP + cw + GAP, y2, cw, ch, B_CHECKED, "見ただけ\n（動かさない）", C_VALVE);
+    addButton(GAP + (cw + GAP) * 2, y2, leftW - (cw + GAP) * 2, ch, B_REMEASURE, "測り直す", C_BACK);
   } else if (screen == DEMAG || screen == SPACER) {
     int cw = (leftW - GAP) / 2;
     int h = bottom - contentTop;
@@ -1130,6 +1137,8 @@ void activate(const Button& b) {
     case B_STOP:   sendCommand("STOP", HOME); break;
     case B_REMEASURE: sendCommand("REMEASURE", NOZZLE); break;
     case B_ALIGNED: sendOperation(String("ACT:NOZZLE:") + side + ":DONE", HOME); break;
+    // 見ただけ(版 9)。ノズルは動かしていない。「合わせた」と同じく 1 画面目へ。
+    case B_CHECKED: sendOperation(String("ACT:NOZZLE:") + side + ":CHECK", HOME); break;
     case B_MAG:   sendOperation("ACT:MAG", HOME); break;
     // 測定中に動かした印の切り替え(版 5。版 6 で操作の画面へ移した)。
     // 版 7: 入れたあとに何をするかを下の帯に出す(2026-11-27 人の指摘「そのあと何をするのか分かりづらい」)。

@@ -27,7 +27,8 @@ internal sealed class As100201PanelProtocol : IDisposable
     //   HOLD はなくした。画面の位置に NOZZLE:P / NOZZLE:R を足した。PC は STATE: で測っている位相などを、GOTO: で戻る画面を、
     //   MSG: で後から分かった知らせを送る。
     // 版 7(2026-11-27): STATE: の位相 4 つの所を、電流(mA の 10 倍、符号付き)と向き U / D にした(ボタンに mA で出す)。
-    public const int PanelVersion = 8;
+    // 版 9(2026-12-01): ノズルの画面に「見ただけ」(ACT:NOZZLE:P|R:CHECK)を足した。
+    public const int PanelVersion = 9;
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null

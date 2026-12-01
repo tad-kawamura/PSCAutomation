@@ -108,7 +108,7 @@ internal sealed class As100201VirtualPanelLink : IAs100201SerialLink
         var lines = As100201PanelCommand.PhaseButtons.Select(b => "PHASE:" + b).ToList();
         lines.AddRange(["VALVE", "ACT:MAG", "ACT:DEMAG:FULL", "ACT:DEMAG:TAP"]);
         foreach (string side in new[] { "P", "R" })
-            foreach (string step in new[] { "START", "DONE", "CANCEL" })
+            foreach (string step in new[] { "START", "DONE", "CHECK", "CANCEL" })   // CHECK(見ただけ)は版 9
                 lines.Add($"ACT:NOZZLE:{side}:{step}");
         lines.Add("REMEASURE");
         // スペーサーは厚さと差の組み合わせが多いので、ここでは既定の厚さ・差「測っていない」で並べ、
