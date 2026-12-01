@@ -898,6 +898,9 @@ void pathLost(Path path) {
 const int HEADER_H = 80;
 const int FOOTER_H = 110;
 const int GAP = 20;
+// ①ノズルの確認・②最大流量の確認の画面(2026-12-01 人の指摘): 題名 2 行の高さと、右の列の上の流れの表示の高さ。
+const int GATE_TITLE_H = 100;
+const int GATE_STEPS_H = 240;
 
 // 下の帯(知らせ)を出すか。スペーサーの厚さのページは厚さが多くて窮屈なので出さず、その高さを厚さのボタンに使う
 // (2026-11-25、人の指示)。このページのボタン(タブ・厚さ)は PC に何も送らないので、知らせは次の差のページで見られる。
@@ -1007,27 +1010,28 @@ void layoutButtons() {
   if (nozzleGateShown()) {
     // ノズルの確認の画面(版 10): 題名の下に P 側・R 側の 2 つ。確かめた側は緑で「確認済み」(もう一度押して確かめ直せる)。
     // 右の列は取消だけ(直前の確認を取り消す)。完了は置かない(人の決定)。
-    const int contentTop = top + 70;
+    // 2026-12-01(人の指摘「なぜこの画面に来たか分からない」): 題名を 2 行にし、右の列の上に流れの表示(drawGateSteps)。
+    const int contentTop = top + GATE_TITLE_H;
     int cw = (leftW - GAP) / 2;
     int h = bottom - contentTop;
     addButton(GAP, contentTop, cw, h, B_NOZ_P, nozzleCheckedP ? "ノズル P 側\n確認済み" : "ノズル P 側\nの確認",
               nozzleCheckedP ? C_DONE : C_OP);
     addButton(GAP + cw + GAP, contentTop, cw, h, B_NOZ_R, nozzleCheckedR ? "ノズル R 側\n確認済み" : "ノズル R 側\nの確認",
               nozzleCheckedR ? C_DONE : C_OP);
-    addButton(rightX, top, rightW, bottom - top, B_UNDO, "取消", C_UNDO);
+    addButton(rightX, top + GATE_STEPS_H + GAP, rightW, bottom - top - GATE_STEPS_H - GAP, B_UNDO, "取消", C_UNDO);
     return;
   }
   if (maxFlowGateShown()) {
     // 最大流量の確認の画面(版 14): ちょんちょんの画面と同じ並び。PC → CR を線を消さずに測り、「確認した」で PC が読む。
-    // 右の列は取消だけ(①と同じ)。
-    const int contentTop = top + 70;
+    // 右の列は上に流れの表示、下に取消(①と同じ)。
+    const int contentTop = top + GATE_TITLE_H;
     int ch = (bottom - contentTop - GAP * 2) / 3;
     int y2 = contentTop + (ch + GAP) * 2;
     addPhaseAndDcButtons(contentTop, leftW, ch);
     int cw = (leftW - GAP * (PHASE_PER_SIDE - 1)) / PHASE_PER_SIDE;
     addButton(GAP, y2, cw * 2 + GAP, ch, B_FLOW_DONE, "最大流量を\n確認した", C_DONE);
     addButton(GAP + (cw + GAP) * 2, y2, leftW - (cw + GAP) * 2, ch, B_REMEASURE, "測り直す", C_BACK);
-    addButton(rightX, top, rightW, bottom - top, B_UNDO, "取消", C_UNDO);
+    addButton(rightX, top + GATE_STEPS_H + GAP, rightW, bottom - top - GATE_STEPS_H - GAP, B_UNDO, "取消", C_UNDO);
     return;
   }
   if (screen == HOME) {
@@ -1322,6 +1326,42 @@ void drawTitle(const String& text) {
   drawFittedString(text, &fonts::lgfxJapanGothicP_36, 1.0f, GAP, HEADER_H + GAP + 30, leftW);
 }
 
+// ①ノズルの確認・②最大流量の確認の題名(2026-12-01 人の指摘「なぜこの画面に来たか分からない」)。
+// 1 行目はなぜここにいるか、2 行目は何のためか(小さめ・灰色)。
+void drawGateTitle(const String& first, const String& second) {
+  const int leftW = M5.Display.width() - GAP - 300 - GAP - GAP;
+  M5.Display.setTextDatum(middle_left);
+  M5.Display.setTextColor(C_TEXT);
+  drawFittedString(first, &fonts::lgfxJapanGothicP_36, 1.0f, GAP, HEADER_H + GAP + 26, leftW);
+  M5.Display.setTextColor(C_SUBTEXT);
+  drawFittedString(second, &fonts::lgfxJapanGothicP_28, 1.0f, GAP, HEADER_H + GAP + 70, leftW);
+  M5.Display.setTextColor(C_TEXT);
+}
+
+// 右の列の上に、番号ごとの流れ(① ノズルの確認 → ② 最大流量の確認 → ③ 操作を選ぶ)と今いる所を出す(2026-12-01)。
+// current: 今いる段(1 か 2)。済んだ段は緑で「済」、今の段は黄色、まだの段は暗い色。
+void drawGateSteps(int current) {
+  const int W = M5.Display.width();
+  const int x = W - GAP - 300;
+  const int top = HEADER_H + GAP;
+  const int stepGap = 10;
+  const int h = (GATE_STEPS_H - stepGap * 2) / 3;
+  const char* labels[3] = {"① ノズルの確認", "② 最大流量の確認", "③ 操作を選ぶ"};
+  for (int i = 0; i < 3; ++i) {
+    int step = i + 1;
+    int y = top + (h + stepGap) * i;
+    bool done = step < current, now = step == current;
+    uint16_t bg = done ? C_DONE : now ? C_SELECTED : C_UNSELECTED;
+    M5.Display.fillRoundRect(x, y, 300, h, 14, bg);
+    M5.Display.setTextDatum(middle_center);
+    M5.Display.setTextColor(now ? TFT_BLACK : done ? C_TEXT : C_SUBTEXT);
+    String label = String(labels[i]) + (done ? " 済" : "");
+    drawFittedString(label, &fonts::lgfxJapanGothicP_32, 1.0f, x + 150, y + h / 2, 280);
+  }
+  M5.Display.setTextDatum(middle_left);
+  M5.Display.setTextColor(C_TEXT);
+}
+
 // 判定の結果の画面(版 13)。左に PC・CR × 立ち上がり・定格流量の表。合格は緑、不合格は赤、判定しないものは灰色で「―」と理由。
 void drawResult() {
   const int W = M5.Display.width();
@@ -1430,8 +1470,16 @@ void drawScreen() {
   // 「測定中に動かした」の印が入っていれば、操作を選ぶページの題名に出す(版 5)。
   String moved = movedMark ? "（測定中に動かした）" : "";
   // 版 7: 印が入っているときは、何を選ぶのかを題名で言う。
-  if (nozzleGateShown()) drawTitle("最初に、ノズルの位置を P 側・R 側とも確かめてください");
-  else if (maxFlowGateShown()) drawTitle("最大流量を確かめてください（PC → CR を続けて測る）");   // 版 14
+  // 2026-12-01(人の指摘「なぜこの画面に来たか分からない」): ①②は題名を 2 行にし、右の列の上に流れを出す。
+  if (nozzleGateShown()) {
+    drawGateTitle("最初に、ノズルの位置を P 側・R 側とも確かめてください",
+                  "番号を決めたときと、着磁・減磁・スペーサーのあとは、ここから始めます");
+    drawGateSteps(1);
+  } else if (maxFlowGateShown()) {   // 版 14
+    drawGateTitle("ノズルの確認が済みました。次は最大流量を見ます",
+                  "着磁・減磁・スペーサーのどれをするか決めるため、PC → CR を続けて測ります");
+    drawGateSteps(2);
+  }
   else if (screen == FLOW_RESULT) drawFlowResult();   // 版 14
   else if (screen == OPS) drawTitle(movedMark ? String("測定中にしてしまった操作を選んでください") : String("バルブを動かす：操作を選んでください"));
   else if (screen == DEMAG) drawTitle("減磁：程度を選んでください" + moved);   // 版 11: ちょんちょんは合わせる画面へ進む
