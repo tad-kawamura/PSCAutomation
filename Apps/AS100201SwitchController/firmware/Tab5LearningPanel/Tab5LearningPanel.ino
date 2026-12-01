@@ -90,6 +90,7 @@
 //     「合わせた」(ACT:DEMAG:TAP:DONE)まで PC は区切らない(線が残る)。線が多くなったら「測り直す」。戻るは ACT:DEMAG:TAP:CANCEL
 //   - 減磁(しっかり・ちょんちょん)はバルブを動かしたことになるので、PC がノズルの確認を最初からにする(NOZZLECHECK:0:0)。
 //     パネルは 1 画面目に戻るとノズルの確認の画面を出す
+//   - 2026-12-01(人の要望。SN207 の調整中): 着磁・スペーサーでも PC が確認を最初からにする(パネルは同じ動き。版は 12 のまま)
 //
 // 版 12(2026-12-01、人の要望): ちょんちょんの画面に DC のボタン(最大流量を見る)
 //   - 発振器の右に「DC+5V」(PC の段。PHASE:DCP。+30mA 固定)と「DC-5V」(CR の段。PHASE:DCN。-30mA 固定)。
@@ -650,10 +651,10 @@ void handleLine(Path from, const String& line) {
     nozzleCheckedR = r;
     if (!wasDone && nozzleChecksDone() && panelMode == 'L')
       setMessage(MSG_OK, "ノズルの確認が済みました", "「バルブを動かす」から着磁・減磁・スペーサーに進めます");
-    // 版 11: 減磁したとき(と番号を決め直したとき)は PC が確認を最初からにする。1 画面目は確認の画面になる。
+    // 版 11: 減磁したとき(2026-12-01 から着磁・スペーサーも。番号を決め直したときも)は PC が確認を最初からにする。1 画面目は確認の画面になる。
     // 完了のあと(番号が無い。LAST:X:)は番号の案内が先に出るので、ここでは知らせない。
     else if (wasDone && !nozzleChecksDone() && panelMode == 'L' && lastRecordKind != 'X')
-      setMessage(MSG_INFO, "ノズルの確認からです", "減磁のあとなどは、ノズルの位置を P 側・R 側とも確かめ直してください");
+      setMessage(MSG_INFO, "ノズルの確認からです", "着磁・減磁・スペーサーのあとは、ノズルの位置を P 側・R 側とも確かめ直してください");
     dirty = true;
     return;
   }

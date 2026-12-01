@@ -469,23 +469,27 @@ internal sealed class As100201LearningSession
         Log?.Invoke($"操作 {command.DisplayName} を記録" + (notes.Count == 0 ? "" : $"（{row.Note}）"));
         if (endsNozzle) RememberNozzleCheck(command.NozzleSide, _undoable);
         // 版 11(2026-12-01、人の決定「減磁はすべて」): 減磁はバルブを動かしたことになるので(立ち上がりが動く)、
-        // しっかりは記録した時点、ちょんちょんは「合わせた」の時点で、ノズルの確認を最初からにする。
-        // 着磁のあとは必ず減磁するので、着磁では戻さない。取り消せば元の確認に戻す。
-        if (command.Operation == As100201Operation.Demagnetize && command.NozzleStep != As100201NozzleStep.Start)
-            ResetNozzleChecksForDemag();
+        // しっかりは記録した時点、ちょんちょんは「合わせた」の時点で、ノズルの確認を最初からにする。取り消せば元の確認に戻す。
+        // 2026-12-01 午後(人の要望。SN207 の調整中。やり取りは変えないので版 12 のまま): 着磁・スペーサーも同じく、記録した時点でノズルの確認を最初からにする。
+        if (ResetsNozzleChecks(command.Operation) && command.NozzleStep != As100201NozzleStep.Start)
+            ResetNozzleChecksForDemag(command.OperationText);
         return As100201PanelProtocol.Ack(command);
     }
 
     private static bool AligningTapRow(As100201UndoTarget target) => target.Row.Operation == "減磁";
 
-    // 減磁を記録した(版 11)。ノズルの確認を最初からにし、取り消したときに戻せるよう前の確認を減磁の行に覚える。
-    private void ResetNozzleChecksForDemag()
+    // ノズルの確認を最初からにする操作(版 11 は減磁だけ、2026-12-01 午後から着磁・スペーサーも)。ノズルの操作そのものは除く。
+    private static bool ResetsNozzleChecks(As100201Operation? operation) => operation is
+        As100201Operation.Demagnetize or As100201Operation.Magnetize or As100201Operation.SpacerP or As100201Operation.SpacerR;
+
+    // 減磁・着磁・スペーサーを記録した(版 11・13)。ノズルの確認を最初からにし、取り消したときに戻せるよう前の確認をその行に覚える。
+    private void ResetNozzleChecksForDemag(string operationText)
     {
         if (_undoable is not As100201UndoTarget demag) return;
         _undoable = demag with { NozzleChecksBefore = (_nozzleCheckedP, _nozzleCheckedR) };
         bool hadChecks = _nozzleCheckedP is not null || _nozzleCheckedR is not null;
         _nozzleCheckedP = _nozzleCheckedR = null;
-        if (hadChecks) Log?.Invoke("減磁したので、ノズルの確認を最初からにしました（Tab5 はノズルの確認の画面に戻ります）。");
+        if (hadChecks) Log?.Invoke($"{operationText} を記録したので、ノズルの確認を最初からにしました（Tab5 はノズルの確認の画面に戻ります）。");
     }
 
     // ノズルを確かめた(版 10)。その側で最初の行だけ覚える。両方そろったらログに出す。

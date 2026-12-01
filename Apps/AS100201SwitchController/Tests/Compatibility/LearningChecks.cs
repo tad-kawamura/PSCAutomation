@@ -585,7 +585,7 @@ internal static class LearningChecks
         Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK")) == "ACK:ACT:NOZZLE:R:CHECK" &&
             s.NozzleCheckLine() == "NOZZLECHECK:1:1" && s.NozzleChecksDone && logs.Any(l => l.Contains("確認が済みました")), "gate: both checked");
         // 済んだあとにノズルを触り直して取り消しても、済んだまま(確認の画面に戻さない)。
-        s.HandleCommand(As100201PanelCommand.Parse("ACT:MAG"));
+        // (2026-12-01 午後から着磁・スペーサーでも確認が最初からになるので、間に挟まない。TapFlowChecks)
         s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:START"));
         s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:DONE"));
         Check(s.HandleCommand(undo) == "ACK:UNDO" && s.NozzleChecksDone, "gate: later nozzle undo reopened the gate");
@@ -641,10 +641,16 @@ internal static class LearningChecks
         // しっかりも減磁なので、記録した時点でノズルの確認から。取り消せば済んだに戻る。
         Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:FULL")) == "ACK:ACT:DEMAG:FULL" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "full demag resets checks");
         Check(s.HandleCommand(undo) == "ACK:UNDO" && s.NozzleChecksDone, "undo full demag restores checks");
-        // 着磁では戻さない(着磁のあとは必ず減磁する)。スペーサーでも戻さない。
-        s.HandleCommand(As100201PanelCommand.Parse("ACT:MAG"));
-        s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:P:UP:0.450:NA"));
-        Check(s.NozzleChecksDone, "mag / spacer reset checks");
+        // 2026-12-01 午後(SN207): 着磁・スペーサーも記録した時点でノズルの確認から。取り消せば済んだに戻る。ノズルの確認の行は戻さない。
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:MAG")) == "ACK:ACT:MAG" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "mag resets checks");
+        Check(s.HandleCommand(undo) == "ACK:UNDO" && s.NozzleChecksDone, "undo mag restores checks");
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:P:UP:0.450:NA")) == "ACK:ACT:SPACER:P:UP:0.450:NA" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "spacer P resets checks");
+        Check(s.HandleCommand(undo) == "ACK:UNDO" && s.NozzleChecksDone, "undo spacer restores checks");
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:R:DOWN:0.450:-1")) == "ACK:ACT:SPACER:R:DOWN:0.450:-1" && !s.NozzleChecksDone, "spacer R resets checks");
+        CheckBothNozzles();
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:START"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:DONE"));
+        Check(s.NozzleChecksDone, "nozzle aligned keeps checks");
         // 減磁のあと片側だけ確かめてから、その確認を取り消しても、減磁前には戻らない(取消は直前の 1 件だけ)。
         s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:FULL"));
         s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
@@ -653,7 +659,7 @@ internal static class LearningChecks
         s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:START"));
         Check(s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE" && ledger.Rows[^1].Note.Contains("減磁 の合わせた なし") && !s.AligningTap,
             "done while tapping: " + ledger.Rows[^1].Note);
-        Pass("tap demag (v11): START / DONE / CANCEL rows (degree ちょんちょん), measurements inside the work, DONE and FULL reset the nozzle checks (undo restores, GOTO:DEMAG:TAP), MAG / spacer do not, done while tapping noted");
+        Pass("tap demag (v11): START / DONE / CANCEL rows (degree ちょんちょん), measurements inside the work, DONE and FULL reset the nozzle checks (undo restores, GOTO:DEMAG:TAP), MAG / spacer also reset (2026-12-01 pm), nozzle does not, done while tapping noted");
     }
 
     // 4. 書けないときの停止と再試行
