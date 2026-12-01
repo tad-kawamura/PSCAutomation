@@ -32,6 +32,8 @@ internal sealed partial class MainForm : Form
         if (result != 0)
             throw new InvalidOperationException($"WAVE LOGGER の測定開始に失敗（戻り値 {result}）。");
         _measurementStarted = true;
+        _measurementWaveforms.Clear();
+        RememberMeasurementWaveform();
         _measurementState.State = 2;
         _measurementState.ReadAfter = Environment.TickCount64 + 500;
         BeginLiveCapture();

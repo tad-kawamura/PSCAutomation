@@ -4,8 +4,9 @@ namespace PSCAutomation.Apps.AS100201SwitchController;
 
 // タッチパネル(M5Stack Tab5)の接続・見張りと、発振器・測定のボタン(版 6、2026-11-27 人の承認。SPEC_調整操作の記録.md「版 6 の変更」)。
 // 版 6 で Arduino のスイッチ箱をなくし、通常モードでも Tab5 を使う。
-//   - PC / CR(PHASE:): 位相を出し直し、止まっていれば測り始める。学習モードの 1 画面目で測っている間に押したら、
-//     止めて保存してから新しく測り始める(xdt 1 本に PC か CR の片方だけが入る)。ノズルの画面と通常モードでは区切らない
+//   - PC / CR(PHASE:): 位相を出し直し、止まっていれば測り始める。測っている間に押したら、区切らずに位相だけ出し直す
+//     (版 8、2026-12-01 人の決定。それまでは学習モードの 1 画面目だけ止めて保存してから測り直していたが、LOGGER の線が消えるため)。
+//     PC と CR が 1 本の xdt に混ざることがあるので、測定の行の「側」とファイル名には、その測定で使った位相を全部書く
 //   - バルブを動かす(VALVE): 測っていれば止めて保存する(パネルは操作の画面へ移る)
 //   - 測り直す(REMEASURE): 保存して、同じ位相ですぐ測り直す(ノズルの画面。線が重なって見にくくなったとき)
 //   - 測定停止(STOP): 通常モードの 1 画面目。PC の画面の「測定停止」も同じ(Tab5 が切れたとき用)
@@ -62,7 +63,12 @@ internal sealed partial class MainForm : Form
 
     // 発振器のボタンの名前(PC1 など)。今までのスイッチ名の 1 回押し・2 回押しに当たる。
     private static string PanelButtonCode(As100201Switch press) =>
-        (press.Button == "PC_go" ? "PC" : "CR") + (press.Kind == As100201PressKind.Double ? "2" : "1");
+        (press.Button == "PC_go" ? "PC" : "CR") + press.Kind switch
+        {
+            As100201PressKind.Double => "2",
+            As100201PressKind.Triple => "3",
+            _ => "1"
+        };
 
     private static string PanelButtonName(As100201Switch press) => As100201PanelCommand.PhaseDisplayName(PanelButtonCode(press));
 
@@ -85,7 +91,7 @@ internal sealed partial class MainForm : Form
         if (_panel is null || _learning is null || _closing) return;
         if (_measurementStarted && _learning is { Blocked: false, SerialNumber: not null })
         {
-            var (side, _, _) = DescribeCurrentWaveform();
+            var (side, _, _) = DescribeMeasurementWaveforms();
             _panel.TrySend(As100201PanelProtocol.LastPrefix + "M:今の測定 " + (side.Length == 0 ? "側なし" : side) + "（止めて使わない）");
             return;
         }
@@ -198,8 +204,8 @@ internal sealed partial class MainForm : Form
         AppendLog(screen switch
         {
             As100201PanelScreen.Selecting => "タッチパネルで操作を選んでいます。選び終わるまで測定を始めません。",
-            As100201PanelScreen.NozzleP => "タッチパネル：ノズル P 側の立ち上がりを合わせる画面です（測っている間に PC を押しても区切りません）。",
-            As100201PanelScreen.NozzleR => "タッチパネル：ノズル R 側の立ち上がりを合わせる画面です（測っている間に CR を押しても区切りません）。",
+            As100201PanelScreen.NozzleP => "タッチパネル：ノズル P 側の立ち上がりを合わせる画面です（CR は押せません）。",
+            As100201PanelScreen.NozzleR => "タッチパネル：ノズル R 側の立ち上がりを合わせる画面です（PC は押せません）。",
             _ => "タッチパネルが 1 画面目に戻りました。測定を始められます。"
         });
         RefreshReadiness();
@@ -328,10 +334,9 @@ internal sealed partial class MainForm : Form
             _panel!.TrySend(As100201PanelProtocol.Nak($"{side} 側を合わせている間は {name[..2]} を押せません"));
             return;
         }
-        bool measuring = _measurementStarted;
-        // 測ったまま位相だけ出し直す: 通常モードと、ノズルの立ち上がりを合わせている間(区切らない。2026-11-27 人の決定)。
-        bool keepMeasuring = measuring && (!IsLearningMode ||
-            _panelScreen is As100201PanelScreen.NozzleP or As100201PanelScreen.NozzleR);
+        // 測っている間は区切らずに位相だけ出し直す(版 8、2026-12-01 人の決定「いつも線を残す」)。
+        // それまでは学習モードの 1 画面目だけ、止めて保存してから測り直していた(LOGGER の線が消えていた)。
+        bool keepMeasuring = _measurementStarted;
         string refusal;
         if (keepMeasuring ? !CanRestartWhileMeasuring(out refusal) : !CanExecuteSwitch(press, out refusal))
         {
@@ -342,8 +347,6 @@ internal sealed partial class MainForm : Form
         _panel!.TrySend(As100201PanelProtocol.Ack(command));
         _ = RunPanelSequenceAsync(name, async cancel =>
         {
-            // 学習モードの 1 画面目で測っている間は、止めて保存してから新しく測る(xdt 1 本に PC か CR の片方。2026-11-27 人の決定)。
-            if (measuring && !keepMeasuring && !await StopAndWaitAsync(As100201LearningSession.StopByPhase, name, cancel)) return;
             if (!await RestartWaveformAsync(press, cancel)) return;
             if (!keepMeasuring) StartFromPanel(name);
         });

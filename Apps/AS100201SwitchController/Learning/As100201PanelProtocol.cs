@@ -27,7 +27,7 @@ internal sealed class As100201PanelProtocol : IDisposable
     //   HOLD はなくした。画面の位置に NOZZLE:P / NOZZLE:R を足した。PC は STATE: で測っている位相などを、GOTO: で戻る画面を、
     //   MSG: で後から分かった知らせを送る。
     // 版 7(2026-11-27): STATE: の位相 4 つの所を、電流(mA の 10 倍、符号付き)と向き U / D にした(ボタンに mA で出す)。
-    public const int PanelVersion = 7;
+    public const int PanelVersion = 8;
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null
@@ -55,7 +55,8 @@ internal sealed class As100201PanelProtocol : IDisposable
         }
     }
 
-    // 今の状態の知らせ(版 6)。STATE:<モード L / N>:<測っている位相 PC1 など、止まっていれば ->:<処理中 0 / 1>:<電流 4 つ>
+    // 今の状態の知らせ(版 6)。STATE:<モード L / N>:<測っている位相 PC1 など、止まっていれば ->:<処理中 0 / 1>:<電流 6 つ>
+    // 版 8(2026-12-01): 電流は PC 位相1・2・3、CR 位相1・2・3 の順に 6 つ(版 7 までは位相3 が無く 4 つ)。
     // 電流は位相の点の mA の 10 倍(符号付き)と向き U 上り / D 下り(版 7。版 6 は位相°)。
     // 例 STATE:L:PC2:0:0U:255U:136D:-238D(位相 0° / 75° / 140° / 250°)。パネルは測っている位相のボタンに枠を付け、
     // 処理中はボタンを押せなくし、電流をボタンの名前に出す(+25.5mA↑)。
@@ -64,8 +65,8 @@ internal sealed class As100201PanelProtocol : IDisposable
     public static string State(bool learning, string? measuringButton, bool busy, As100201SwitchSettings phases) =>
         string.Create(System.Globalization.CultureInfo.InvariantCulture,
             $"{StatePrefix}{(learning ? 'L' : 'N')}:{(string.IsNullOrEmpty(measuringButton) ? "-" : measuringButton)}:{(busy ? 1 : 0)}:" +
-            $"{Current(phases.PcSinglePhaseDegrees)}:{Current(phases.PcDoublePhaseDegrees)}:" +
-            $"{Current(phases.CrSinglePhaseDegrees)}:{Current(phases.CrDoublePhaseDegrees)}");
+            $"{Current(phases.PcSinglePhaseDegrees)}:{Current(phases.PcDoublePhaseDegrees)}:{Current(phases.PcTriplePhaseDegrees)}:" +
+            $"{Current(phases.CrSinglePhaseDegrees)}:{Current(phases.CrDoublePhaseDegrees)}:{Current(phases.CrTriplePhaseDegrees)}");
 
     // 位相 1 つ分の電流の欄(例 255U)。
     private static string Current(int degrees)

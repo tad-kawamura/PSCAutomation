@@ -45,7 +45,7 @@ internal enum As100201NozzleStep
 // タッチパネル(M5Stack Tab5)から届く確定済みの 1 行(SPEC_調整操作の記録.md「タッチパネルとのやり取り」「版 6 の変更」)。
 // 2 画面目以降の選択と取消の確認はパネルの中で完結し、PC には確定した 1 行だけが届く。
 //   ACT:MAG / ACT:DEMAG:FULL|TAP / ACT:NOZZLE:P|R:START|DONE / ACT:SPACER:P|R:UP|DOWN:<厚さ>:<差> / DONE / UNDO
-//   PHASE:PC1|PC2|CR1|CR2 / VALVE / REMEASURE / STOP / ACT:NOZZLE:P|R:CANCEL
+//   PHASE:PC1|PC2|PC3|CR1|CR2|CR3(位相3 は版 8) / VALVE / REMEASURE / STOP / ACT:NOZZLE:P|R:CANCEL
 // 版 3(2026-11-13、人の指示): スペーサーは向きのあとに厚さ(箱の表示、mm。例 0.450)と、表示との差(μm。例 +2 / -1 / 0、
 // 測っていなければ NA)を選ぶ。台帳に書く言葉(操作・方向・程度・厚さ)はここで決める。スペーサーの差は「程度」の列に書く。
 // 版 5(2026-11-26、人の決定): 操作の行(ACT:、戻るを除く)の後ろに :MOVED(測定中に動かした)が付くことがある。
@@ -64,7 +64,8 @@ internal readonly record struct As100201PanelCommand(
     public const string NozzleStartText = "合わせ始め";
     public const string NozzleAlignedText = "合わせた";
     // 発振器のボタンの名前(版 6)。PC の画面の位相 4 つ(PC 1 回押し・2 回押し・CR 1 回押し・2 回押しだった欄)に当たる。
-    public static readonly string[] PhaseButtons = ["PC1", "PC2", "CR1", "CR2"];
+    // 版 8(2026-12-01): 位相3(PC3 / CR3。立ち上がりの帰りを見る)を足した。
+    public static readonly string[] PhaseButtons = ["PC1", "PC2", "PC3", "CR1", "CR2", "CR3"];
 
     // 測定中に動かした(パネルを押す前に、測定したまま手を動かした)印が付いている(版 5)。
     public bool Moved { get; init; }
@@ -107,6 +108,8 @@ internal readonly record struct As100201PanelCommand(
         "PC2" => new As100201Switch("PC_go_2", "PC_go", As100201PressKind.Double),
         "CR1" => new As100201Switch("CR_go", "CR_go", As100201PressKind.Single),
         "CR2" => new As100201Switch("CR_go_2", "CR_go", As100201PressKind.Double),
+        "PC3" => new As100201Switch("PC_go_3", "PC_go", As100201PressKind.Triple),
+        "CR3" => new As100201Switch("CR_go_3", "CR_go", As100201PressKind.Triple),
         _ => throw new InvalidOperationException("発振器のボタンの行ではありません: " + Line)
     };
 

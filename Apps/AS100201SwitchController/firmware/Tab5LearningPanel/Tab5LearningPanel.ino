@@ -62,12 +62,19 @@
 //     PC は位相を出し直さずに測っているとき、STATE: の測っている位相の所に M を送る
 //   - 「測定中に動かした」を入れたら、操作の画面の題名と下の帯で、次に測定中にしてしまった操作を選ぶよう案内する
 //
+// 版 8(2026-12-01、人の要望。SPEC_調整操作の記録.md「版 8 の変更」): 立ち上がりの帰りを見る位相3 を足す
+//   - 発振器のボタンを PC 位相1・2・3、CR 位相1・2・3 の 6 つにし、上の段に PC、次の段に CR の 3 つずつ並べる
+//     (1 画面目・ノズルの画面・通常モード)。PHASE:PC3 / PHASE:CR3 を送り、STATE: の電流は 6 つになる
+//   - 測っている間に発振器のボタンを押しても、PC は区切らずに位相だけ出し直す(1 画面目でも LOGGER の線が消えない。PC 側の変更)
+//   - シリアル番号が入っていない間(PC が LAST:X: で知らせている間)はボタンを出さず、画面いっぱいに
+//     「シリアル番号を入れてください」を出す(serialMissingShown)。番号が入ると 1 画面目に戻る
+//
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
 //   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:7 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
-//   パネル → PC  PHASE:PC1|PC2|CR1|CR2 / VALVE / REMEASURE / STOP(版 6。返事 ACK は表示しない)
+//   パネル → PC  PHASE:PC1|PC2|PC3|CR1|CR2|CR3 / VALVE / REMEASURE / STOP(版 6。位相3 は版 8。返事 ACK は表示しない)
 //   パネル → PC  ACT:MAG / ACT:DEMAG:FULL|TAP / ACT:NOZZLE:P|R:START|DONE|CANCEL / ACT:SPACER:P|R:UP|DOWN:<厚さ>:<差> / DONE / UNDO
 //               操作の行には、後ろに :MOVED(測定中に動かした)が付くことがある(版 5。戻る CANCEL には付かない)
 //   パネル → PC  HOME / SELECT / NOZZLE:P / NOZZLE:R   画面の位置(1 画面目 / 操作を選んでいる途中 / ノズルの画面。返事なし)
@@ -76,8 +83,8 @@
 //               記録が変わったときと、画面の位置を受けるたび(1 秒ごと)に届く
 //               LAST:X:<理由> は取消そのものを受け付けない(シリアル番号が入っていない。2026-11-27 に足した)。
 //               取消を押しても確認を開かず、NAK と同じく理由を出す。番号が無いときは「バルブを動かす」も NAK で断られ、1 画面目に戻る
-//   PC → パネル  STATE:<L|N>:<測っている位相 PC1 など、止まっていれば ->:<処理中 0|1>:<電流 4 つ 例 255U / -238D>
-//               (版 6 から。電流は mA の 10 倍と向き U 上り / D 下り。版 6 は位相°だった)
+//   PC → パネル  STATE:<L|N>:<測っている位相 PC1 など、止まっていれば ->:<処理中 0|1>:<電流 6 つ 例 255U / -238D>
+//               (版 6 から。電流は mA の 10 倍と向き U 上り / D 下り。版 6 は位相°だった。版 8 で PC1・2・3、CR1・2・3 の 6 つ)
 //   PC → パネル  GOTO:NOZZLE:P|R(「合わせた」を取り消したとき、ノズルの画面へ戻す)/ MSG:<E|W|I>:<文>(後から分かった知らせ)
 //   Arduino 向けの AS100201_PING や知らない行は無視する。
 //
@@ -94,7 +101,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:7";   // 版 7。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:8";   // 版 8。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -174,8 +181,10 @@ enum ButtonId : uint8_t {
 };
 
 // 発振器のボタン(版 6)。PHASE:<名前> で送る。位相の値は PC が STATE: で知らせる(PC の画面の位相の欄)。
-static const char* const PHASE_CODES[] = {"PC1", "PC2", "CR1", "CR2"};
-const int PHASE_COUNT = 4;
+// 版 8: 位相3 を足した。前の 3 つが PC、後の 3 つが CR(PHASE_PER_SIDE)。
+static const char* const PHASE_CODES[] = {"PC1", "PC2", "PC3", "CR1", "CR2", "CR3"};
+const int PHASE_COUNT = 6;
+const int PHASE_PER_SIDE = 3;
 
 struct Button {
   int16_t x, y, w, h;
@@ -242,8 +251,8 @@ int measuringPhase = -1;       // 測っている位相のボタン(PHASE_CODES 
 bool pcMeasuring = false;      // 測っている(位相を出し直さずに始めたとき PC は M を送る。版 7)
 bool pcBusy = false;           // PC の処理中(PC / CR で区切って測り直すなど)。この間はボタンを押せない
 // 版 7: 位相の点の電流(mA の 10 倍、符号付き)と、そこから上るか(PC が換算して送る)。
-int phaseTenthsMilliamps[PHASE_COUNT] = {0, 255, 136, -238};
-bool phaseRising[PHASE_COUNT] = {true, true, false, false};
+int phaseTenthsMilliamps[PHASE_COUNT] = {0, 255, 31, 136, -238, -31};
+bool phaseRising[PHASE_COUNT] = {true, true, false, false, false, false};
 char phaseLabels[PHASE_COUNT][24];   // ボタンの名前(例 "PC\n+25.5mA↑")
 
 enum MessageKind : uint8_t { MSG_INFO, MSG_OK, MSG_WARN, MSG_ERROR };
@@ -455,18 +464,19 @@ bool parsePhaseCurrent(const String& text, int& tenths, bool& rising) {
   return true;
 }
 
-// PC の今の状態(版 6。版 7 で位相の所が電流になった)。STATE:<L|N>:<PC1 など / ->:<0|1>:<電流 4 つ>。形が違えば何もしない。
+// PC の今の状態(版 6。版 7 で位相の所が電流になった)。STATE:<L|N>:<PC1 など / ->:<0|1>:<電流 6 つ(版 8)>。形が違えば何もしない。
 void handleState(const String& line) {
   String rest = line.substring(6);
-  String parts[7];
+  const int PARTS = 3 + PHASE_COUNT;
+  String parts[PARTS];
   int count = 0;
-  while (count < 7) {
+  while (count < PARTS) {
     int colon = rest.indexOf(':');
     if (colon < 0) { parts[count++] = rest; break; }
     parts[count++] = rest.substring(0, colon);
     rest = rest.substring(colon + 1);
   }
-  if (count != 7 || parts[0].length() != 1 || (parts[0][0] != 'L' && parts[0][0] != 'N')) return;
+  if (count != PARTS || parts[0].length() != 1 || (parts[0][0] != 'L' && parts[0][0] != 'N')) return;
   int measuring = -1;
   for (int i = 0; i < PHASE_COUNT; ++i) if (parts[1] == PHASE_CODES[i]) measuring = i;
   bool busy = parts[2] == "1";
@@ -561,10 +571,23 @@ void handleLine(Path from, const String& line) {
       text = line.substring(7);
     }
     bool changed = !lastRecordKnown || kind != lastRecordKind || text != lastRecordText;
+    bool wasMissing = serialMissingShown();
     lastRecordKnown = true;
     lastRecordKind = kind;
     lastRecordText = text;
     if (changed && screen == UNDO_CONFIRM) dirty = true;
+    // 番号が入っていない画面(画面いっぱいの案内)に入る・抜けるとき(2026-12-01)。
+    bool missing = serialMissingShown();
+    if (missing != wasMissing) {
+      if (missing) {
+        screen = HOME;   // 番号が入ったら 1 画面目から始める
+        movedMark = false;
+        setMessage(MSG_INFO, "", "");
+      } else if (kind != 'X') {
+        setMessage(MSG_OK, "シリアル番号が入りました", "測定を始められます");
+      }
+      dirty = true;
+    }
     return;
   }
   if (line.startsWith("STATE:")) {
@@ -695,7 +718,16 @@ const int GAP = 20;
 // 下の帯(知らせ)を出すか。スペーサーの厚さのページは厚さが多くて窮屈なので出さず、その高さを厚さのボタンに使う
 // (2026-11-25、人の指示)。このページのボタン(タブ・厚さ)は PC に何も送らないので、知らせは次の差のページで見られる。
 bool footerShown() {
-  return screen != SPACER_PICK;
+  return screen != SPACER_PICK && !serialMissingShown();
+}
+
+// シリアル番号が入っていない間は、ボタンを出さずに画面いっぱいに「番号を入れてください」を出す
+// (2026-12-01 人の指摘。押したあとに下の帯へ出る断りに気づくまで時間がかかった)。
+// 番号が無い間は PC が測定・操作・取消を全部断るので、ボタンを消しても困らない。PC が 1 秒ごとに送る LAST:X: で分かる
+// (PC とのやり取りは変えないので版は 7 のまま)。測っている間・通常モード・PC とつながっていない間は出さない。
+bool serialMissingShown() {
+  return panelMode == 'L' && currentPath != PATH_NONE && lastRecordKnown && lastRecordKind == 'X' &&
+         measuringPhase < 0 && !pcMeasuring && screen != NOZZLE;
 }
 
 void addButton(int x, int y, int w, int h, ButtonId id, const char* label, uint16_t color, bool selected = false, int value = -1) {
@@ -703,11 +735,14 @@ void addButton(int x, int y, int w, int h, ButtonId id, const char* label, uint1
   buttons[buttonCount++] = {(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h, id, label, color, selected, (int8_t)value};
 }
 
-// 発振器の 4 つを横に並べる(版 6)。PC は青、CR は紫(仮。操作の青と同じ画面には出ない)。
+// 発振器の 6 つを、上の段に PC の 3 つ、下の段に CR の 3 つで並べる(版 8。版 6・7 は横 1 列に 4 つ)。
+// h は 1 段の高さ。PC は青、CR は紫(仮。操作の青と同じ画面には出ない)。
 void addPhaseButtons(int x, int y, int w, int h) {
-  int cw = (w - GAP * (PHASE_COUNT - 1)) / PHASE_COUNT;
-  for (int i = 0; i < PHASE_COUNT; ++i)
-    addButton(x + (cw + GAP) * i, y, cw, h, B_PHASE, phaseLabels[i], i < 2 ? C_PC : C_CR, false, i);
+  int cw = (w - GAP * (PHASE_PER_SIDE - 1)) / PHASE_PER_SIDE;
+  for (int i = 0; i < PHASE_COUNT; ++i) {
+    int row = i / PHASE_PER_SIDE, col = i % PHASE_PER_SIDE;
+    addButton(x + (cw + GAP) * col, y + (h + GAP) * row, cw, h, B_PHASE, phaseLabels[i], row == 0 ? C_PC : C_CR, false, i);
+  }
 }
 
 // 画面ごとのボタンを並べる。左に選ぶもの、右の列に完了・取消(1 画面目)または戻る(ほかの画面)。
@@ -721,23 +756,27 @@ void layoutButtons() {
   const int rightX = W - GAP - rightW;
   const int leftW = rightX - GAP - GAP;   // 左の領域の幅
 
+  if (serialMissingShown()) return;   // 番号が入るまでボタンを出さない(2026-12-01)
   if (screen == HOME && panelMode == 'N') {
-    // 通常モード(版 6): 上の段に発振器の 4 つ、下の段に横長の「測定停止」。完了・取消・バルブを動かすは置かない。
-    int ch = (bottom - top - GAP) / 2;
+    // 通常モード(版 6): 上の 2 段に発振器(版 8 で PC の段と CR の段)、下の段に横長の「測定停止」。完了・取消・バルブを動かすは置かない。
+    int ch = (bottom - top - GAP * 2) / 3;
     addPhaseButtons(GAP, top, W - GAP * 2, ch);
-    addButton(GAP, top + ch + GAP, W - GAP * 2, ch, B_STOP, "測定停止", C_YES);
+    addButton(GAP, top + (ch + GAP) * 2, W - GAP * 2, ch, B_STOP, "測定停止", C_YES);
     return;
   }
   if (screen == HOME) {
     // 学習モードの 1 画面目(版 6): 上の段に発振器の 4 つ、下の段に横長の「バルブを動かす」。右の列は上が完了、下が取消。
     // 版 7: 下の段の右に「測定停止」(測っている間だけ押せる。止めて保存し、1 画面目のまま。2026-11-27 人の決定)。
-    int ch = (bottom - top - GAP) / 2;
+    // 版 8: 発振器を PC の段と CR の段の 2 段にし、「バルブを動かす」「測定停止」は 3 段目。右の列は今までどおり上下に 2 つ。
+    int ch = (bottom - top - GAP * 2) / 3;
     addPhaseButtons(GAP, top, leftW, ch);
     const int stopW = 280;
-    addButton(GAP, top + ch + GAP, leftW - stopW - GAP, ch, B_VALVE, "バルブを動かす", C_VALVE);
-    addButton(GAP + leftW - stopW, top + ch + GAP, stopW, ch, B_STOP, "測定停止", C_YES);
-    addButton(rightX, top, rightW, ch, B_DONE, "完了", C_DONE);
-    addButton(rightX, top + ch + GAP, rightW, ch, B_UNDO, "取消", C_UNDO);
+    int y3 = top + (ch + GAP) * 2;
+    addButton(GAP, y3, leftW - stopW - GAP, ch, B_VALVE, "バルブを動かす", C_VALVE);
+    addButton(GAP + leftW - stopW, y3, stopW, ch, B_STOP, "測定停止", C_YES);
+    int rh = (bottom - top - GAP) / 2;
+    addButton(rightX, top, rightW, rh, B_DONE, "完了", C_DONE);
+    addButton(rightX, top + rh + GAP, rightW, rh, B_UNDO, "取消", C_UNDO);
     return;
   }
 
@@ -764,12 +803,12 @@ void layoutButtons() {
   addButton(rightX, top, rightW, bottom - top, B_BACK, "戻る", C_BACK);
 
   if (screen == NOZZLE) {
-    // ノズルの画面(版 6): 上の段に発振器の 4 つ、下の段に横長の「合わせた」と「測り直す」。取消は置かない。
-    int ch = (bottom - contentTop - GAP) / 2;
-    int y2 = contentTop + ch + GAP;
+    // ノズルの画面(版 6): 上に発振器(版 8 で PC の段と CR の段)、下の段に横長の「合わせた」と「測り直す」。取消は置かない。
+    int ch = (bottom - contentTop - GAP * 2) / 3;
+    int y2 = contentTop + (ch + GAP) * 2;
     addPhaseButtons(GAP, contentTop, leftW, ch);
-    int cw = (leftW - GAP * (PHASE_COUNT - 1)) / PHASE_COUNT;
-    int alignedW = cw * 3 + GAP * 2;
+    int cw = (leftW - GAP * (PHASE_PER_SIDE - 1)) / PHASE_PER_SIDE;
+    int alignedW = cw * 2 + GAP;
     addButton(GAP, y2, alignedW, ch, B_ALIGNED, side == 'P' ? "P 側の立ち上がりを\n合わせた" : "R 側の立ち上がりを\n合わせた", C_DONE);
     addButton(GAP + alignedW + GAP, y2, leftW - alignedW - GAP, ch, B_REMEASURE, "測り直す", C_BACK);
   } else if (screen == DEMAG || screen == SPACER) {
@@ -832,7 +871,7 @@ bool buttonEnabled(const Button& b) {
   // 取消の「はい」は、PC から今の取消の対象が届いていて、取り消せるものがあるときだけ(版 5)。
   if (b.id == B_YES && (!lastRecordKnown || lastRecordKind == 0 || lastRecordKind == 'X')) return false;
   // ノズルの画面では、合わせている側でない方の発振器は押し間違いなので押せない(版 6、人の決定)。
-  if (b.id == B_PHASE && screen == NOZZLE && (b.value < 2) != (side == 'P')) return false;
+  if (b.id == B_PHASE && screen == NOZZLE && (b.value < PHASE_PER_SIDE) != (side == 'P')) return false;
   // 学習モードの「測定停止」は測っている間だけ(版 7)。通常モードはいつでも押せる(版 6 のまま)。
   if (b.id == B_STOP && panelMode == 'L' && !pcMeasuring) return false;
   return currentPath != PATH_NONE && pathAlive(currentPath) && pendingLine.length() == 0 && !pcBusy;
@@ -877,6 +916,10 @@ void drawButton(const Button& b) {
     }
     int room = b.w - 24;
     if (widest > 0 && widest * textSize > room) textSize = (float)room / widest;
+    // 版 8: 2 段にして低くなったので、2 行と「測定中」が入る高さにも収める(6 つとも同じ大きさ)。
+    int lines = M5.Display.fontHeight() * 2 + 8;
+    int roomH = b.h - 56;
+    if (lines > 0 && lines * textSize > roomH) textSize = (float)roomH / lines;
   }
   M5.Display.setTextSize(textSize);
   bool measuring = b.id == B_PHASE && b.value == measuringPhase;
@@ -956,6 +999,27 @@ void drawFittedString(const String& text, const lgfx::IFont* font, float scale, 
   M5.Display.setTextSize(1.0f);
 }
 
+// シリアル番号が入っていない間の画面(2026-12-01)。上の帯の下を全部使い、大きく出す。
+// 下の行(どうすればよいか)は PC が LAST:X: で送る理由の「（…）」の中(PC の画面の言葉に合わせるため)。
+void drawSerialMissing() {
+  const int W = M5.Display.width();
+  const int H = M5.Display.height();
+  M5.Display.fillRect(0, HEADER_H, W, H - HEADER_H, C_MSG_WARN);
+  String detail = lastRecordText;
+  int open = detail.indexOf("（");
+  if (open >= 0) {
+    int close = detail.lastIndexOf("）");
+    detail = close > open ? detail.substring(open + strlen("（"), close) : detail.substring(open + strlen("（"));
+  }
+  const int maxW = W - GAP * 4;
+  const int midY = HEADER_H + (H - HEADER_H) / 2;
+  M5.Display.setTextColor(C_TEXT);
+  M5.Display.setTextDatum(middle_center);
+  drawFittedString("シリアル番号を入れてください", &fonts::lgfxJapanGothicP_40, 2.2f, W / 2, midY - 70, maxW);
+  drawFittedString(detail, &fonts::lgfxJapanGothicP_40, 1.0f, W / 2, midY + 90, maxW);
+  M5.Display.setTextDatum(middle_left);
+}
+
 void drawTitle(const String& text) {
   M5.Display.setFont(&fonts::lgfxJapanGothicP_36);
   M5.Display.setTextSize(1.0f);
@@ -971,6 +1035,13 @@ void drawScreen() {
   M5.Display.startWrite();
   M5.Display.fillScreen(C_BG);
   drawHeader();
+
+  if (serialMissingShown()) {
+    drawSerialMissing();
+    M5.Display.endWrite();
+    dirty = false;
+    return;
+  }
 
   // 「測定中に動かした」の印が入っていれば、操作を選ぶページの題名に出す(版 5)。
   String moved = movedMark ? "（測定中に動かした）" : "";

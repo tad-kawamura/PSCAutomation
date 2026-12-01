@@ -182,7 +182,8 @@ internal static class Program
 
         var d = As100201SwitchSettings.Defaults;
         Check(d.DoubleWaitMilliseconds == 250 && d.PcSinglePhaseDegrees == 0 && d.PcDoublePhaseDegrees == 75 &&
-            d.CrSinglePhaseDegrees == 140 && d.CrDoublePhaseDegrees == 250, "defaults changed");
+            d.CrSinglePhaseDegrees == 140 && d.CrDoublePhaseDegrees == 250 &&
+            d.PcTriplePhaseDegrees == 171 && d.CrTriplePhaseDegrees == 189, "defaults changed");
         Check(d.GetPhase(As100201Switch.Parse("PC_go")) == 0 && d.GetPhase(As100201Switch.Parse("PC_go_2")) == 75 &&
             d.GetPhase(As100201Switch.Parse("CR_go")) == 140 && d.GetPhase(As100201Switch.Parse("CR_go_2")) == 250, "phase selection");
         try { d.GetPhase(As100201Switch.Parse("F8")); throw new Exception("F8 has phase"); }

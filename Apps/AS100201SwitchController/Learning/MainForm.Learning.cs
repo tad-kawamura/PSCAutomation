@@ -314,8 +314,31 @@ internal sealed partial class MainForm : Form
     {
         if (_lastWaveform is not (As100201Switch press, int phase)) return ("", "", "");
         string side = press.Button == "PC_go" ? "PC" : "CR";
-        bool second = press.Kind == As100201PressKind.Double;
-        return (second ? side + "（位相2）" : side, second ? side + "2" : side, phase.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        string number = press.Kind switch { As100201PressKind.Double => "2", As100201PressKind.Triple => "3", _ => "" };   // 位相3 は版 8
+        return (number.Length == 0 ? side : $"{side}（位相{number}）", side + number, phase.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    // 今の測定で使った位相(測り始めた位相と、測っている間に出し直した位相。版 8、2026-12-01)。
+    // 測っている間に押しても区切らなくなったので、1 本の xdt に PC と CR が混ざることがある。
+    private readonly List<(string Side, string SideCode, string Phase)> _measurementWaveforms = [];
+
+    private void RememberMeasurementWaveform()
+    {
+        var current = DescribeCurrentWaveform();
+        if (current.SideCode.Length == 0) return;
+        if (_measurementWaveforms.Any(w => w.SideCode == current.SideCode && w.Phase == current.Phase)) return;
+        _measurementWaveforms.Add(current);
+    }
+
+    // 測定の行とファイル名に書く側と位相。1 つだけなら今までと同じ(例 PC / PC / 0)。
+    // 2 つ以上なら使った順に並べる(例 側「PC・CR（位相2）」、ファイル名「PC+CR2」、位相「0/250」)。
+    // どこで切り替えたかは「押した」行(F8 からの秒・点数)で分かる。
+    private (string Side, string SideCode, string Phase) DescribeMeasurementWaveforms()
+    {
+        if (_measurementWaveforms.Count <= 1) return DescribeCurrentWaveform();
+        return (string.Join("・", _measurementWaveforms.Select(w => w.Side)),
+            string.Join("+", _measurementWaveforms.Select(w => w.SideCode)),
+            string.Join("/", _measurementWaveforms.Select(w => w.Phase)));
     }
 
     // WF1973 の出し直しが終わった(PC_go / CR_go)。学習モードなら「押した」行を書く(2026-11-12)。
@@ -350,7 +373,7 @@ internal sealed partial class MainForm : Form
     private void LearningMeasurementStopped(string trigger)
     {
         if (_learning is null) return;
-        var (side, code, phase) = DescribeCurrentWaveform();
+        var (side, code, phase) = DescribeMeasurementWaveforms();
         _learning.MeasurementStopped(side, code, phase, trigger);
         AfterLearningChange();
     }
@@ -359,9 +382,10 @@ internal sealed partial class MainForm : Form
     private void LearningMeasurementCompleted()
     {
         if (_learning is null) return;
-        var (side, code, phase) = DescribeCurrentWaveform();
-        // 測定中に取り込んでいたら、残りを取り出して xdt の後に CSV を書く(SPEC_測定中の取り込み.md)。
-        var features = FinishLiveCapture(side, phase);
+        // 測定中に取り込んでいたら、残りを取り出して xdt の後に CSV を書く(SPEC_測定中の取り込み.md)。取り込みの行は今の位相で書く。
+        var (currentSide, _, currentPhase) = DescribeCurrentWaveform();
+        var features = FinishLiveCapture(currentSide, currentPhase);
+        var (side, code, phase) = DescribeMeasurementWaveforms();
         _learning.MeasurementCompleted(side, code, phase, features);
         AfterLearningChange();
     }

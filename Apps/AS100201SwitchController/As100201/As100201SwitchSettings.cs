@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace PSCAutomation.Apps.AS100201SwitchController;
 
-// 画面から変える値(位相 4 つと 2 回押しの待ち時間)。exe の隣の設定ファイルに残す。
+// 画面から変える値(位相 6 つと 2 回押しの待ち時間。位相3 は版 8 で足した)。exe の隣の設定ファイルに残す。
 // 位相の入力は標準の機能(2026-11-09 人の指示。試用版だけにしない)。2 回押し(待ち時間を含む)は試用中。
 internal sealed record As100201SwitchSettings
 {
@@ -17,6 +17,9 @@ internal sealed record As100201SwitchSettings
     public int PcDoublePhaseDegrees { get; init; } = As100201WaveformSettings.PcDoublePhaseDegrees;
     public int CrSinglePhaseDegrees { get; init; } = As100201WaveformSettings.CrPhaseDegrees;
     public int CrDoublePhaseDegrees { get; init; } = As100201WaveformSettings.CrDoublePhaseDegrees;
+    // 位相3(版 8)。今までの設定ファイルに無ければ初期値になる。
+    public int PcTriplePhaseDegrees { get; init; } = As100201WaveformSettings.PcTriplePhaseDegrees;
+    public int CrTriplePhaseDegrees { get; init; } = As100201WaveformSettings.CrTriplePhaseDegrees;
 
     public static As100201SwitchSettings Defaults { get; } = new();
 
@@ -26,6 +29,8 @@ internal sealed record As100201SwitchSettings
         ("PC_go", As100201PressKind.Double) => PcDoublePhaseDegrees,
         ("CR_go", As100201PressKind.Single) => CrSinglePhaseDegrees,
         ("CR_go", As100201PressKind.Double) => CrDoublePhaseDegrees,
+        ("PC_go", As100201PressKind.Triple) => PcTriplePhaseDegrees,
+        ("CR_go", As100201PressKind.Triple) => CrTriplePhaseDegrees,
         _ => throw new ArgumentOutOfRangeException(nameof(press), press.Line, "位相を持たないスイッチです。")
     };
 
@@ -51,6 +56,8 @@ internal sealed record As100201SwitchSettings
             PcDoublePhaseDegrees = Phase(PcDoublePhaseDegrees, Defaults.PcDoublePhaseDegrees, nameof(PcDoublePhaseDegrees)),
             CrSinglePhaseDegrees = Phase(CrSinglePhaseDegrees, Defaults.CrSinglePhaseDegrees, nameof(CrSinglePhaseDegrees)),
             CrDoublePhaseDegrees = Phase(CrDoublePhaseDegrees, Defaults.CrDoublePhaseDegrees, nameof(CrDoublePhaseDegrees)),
+            PcTriplePhaseDegrees = Phase(PcTriplePhaseDegrees, Defaults.PcTriplePhaseDegrees, nameof(PcTriplePhaseDegrees)),
+            CrTriplePhaseDegrees = Phase(CrTriplePhaseDegrees, Defaults.CrTriplePhaseDegrees, nameof(CrTriplePhaseDegrees)),
         };
     }
 }

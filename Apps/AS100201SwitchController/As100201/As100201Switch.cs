@@ -4,6 +4,8 @@ internal enum As100201PressKind
 {
     Single,
     Double,
+    // 位相3(版 8、2026-12-01)。Tab5 のボタンだけにある(Arduino のスイッチには無い)
+    Triple,
     // 2 回押しの後に続けて押された分。ログだけに残す。
     Extra
 }
@@ -21,6 +23,7 @@ internal readonly record struct As100201Switch(string Line, string Button, As100
     public string DisplayName => Kind switch
     {
         As100201PressKind.Double => Button + "（2回押し）",
+        As100201PressKind.Triple => Button + "（位相3）",
         As100201PressKind.Extra => Button + "（続けての押下）",
         _ => Button
     };

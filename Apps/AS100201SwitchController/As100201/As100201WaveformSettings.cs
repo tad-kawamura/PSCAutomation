@@ -12,6 +12,10 @@ internal static class As100201WaveformSettings
     public const int CrPhaseDegrees = 140;
     public const int PcDoublePhaseDegrees = 75;
     public const int CrDoublePhaseDegrees = 250;
+    // 位相3(版 8、2026-12-01 人の要望): 立ち上がりの帰り(下り)を見るボタン。目安は PC +3.0mA↓ / CR -3.0mA↓。
+    // 1° で約 0.34mA 動くので、近い 171°(+3.1mA↓)/ 189°(-3.1mA↓)にした(画面で微調整する)。
+    public const int PcTriplePhaseDegrees = 171;
+    public const int CrTriplePhaseDegrees = 189;
     public const int DoubleWaitMilliseconds = 250;
     public const double AmplitudeVpp = 10.2;
     public const double FrequencyHz = 0.02;

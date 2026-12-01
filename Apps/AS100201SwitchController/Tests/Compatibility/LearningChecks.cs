@@ -42,10 +42,10 @@ internal static class LearningChecks
         panel.Disconnected += () => disconnected++;
         link.LineSent += sent.Add;
 
-        // 並べる行は全部パネルの行として読め、重複がない(版 6: 発振器 4・バルブを動かす・着磁 1・減磁 2・ノズル 6・測り直す・
+        // 並べる行は全部パネルの行として読め、重複がない(版 8: 発振器 6・バルブを動かす・着磁 1・減磁 2・ノズル 6・測り直す・
         // スペーサー 4・完了・取消・測定停止)。
         var lines = As100201VirtualPanelLink.AllCommands.Select(c => c.Line).ToList();
-        Check(lines.Count == 22 && lines.Distinct().Count() == 22 && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:NA") &&
+        Check(lines.Count == 24 && lines.Distinct().Count() == 24 && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:NA") &&
             lines[0] == "PHASE:PC1" && lines.Contains("VALVE") && lines.Contains("REMEASURE") &&
             lines[^3] == "DONE" && lines[^2] == "UNDO" && lines[^1] == "STOP", "virtual panel command list");
         Check(!link.Press("ACT:MAG") && received.Count == 0, "pressed before connection");
@@ -117,6 +117,10 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("PHASE:CR2", out c) && c.ToSwitch() is { Button: "CR_go", Kind: As100201PressKind.Double } && c.DisplayName == "CR 位相2", "PHASE CR2");
         Check(As100201PanelCommand.TryParse("PHASE:PC2", out c) && c.ToSwitch().Kind == As100201PressKind.Double &&
             As100201PanelCommand.TryParse("PHASE:CR1", out c) && c.ToSwitch() is { Button: "CR_go", Kind: As100201PressKind.Single }, "PHASE PC2 / CR1");
+        // 版 8: 位相3(立ち上がりの帰りを見る)。
+        Check(As100201PanelCommand.TryParse("PHASE:PC3", out c) && c.ToSwitch() is { Button: "PC_go", Kind: As100201PressKind.Triple } && c.DisplayName == "PC 位相3" &&
+            As100201PanelCommand.TryParse("PHASE:CR3", out c) && c.ToSwitch() is { Button: "CR_go", Kind: As100201PressKind.Triple } && c.DisplayName == "CR 位相3" &&
+            As100201SwitchSettings.Defaults.GetPhase(c.ToSwitch()) == 189, "PHASE PC3 / CR3");
         Check(As100201PanelCommand.TryParse("VALVE", out c) && c.Kind == As100201PanelCommandKind.Valve && c.DisplayName == "バルブを動かす", "VALVE");
         Check(As100201PanelCommand.TryParse("REMEASURE", out c) && c.Kind == As100201PanelCommandKind.Remeasure && c.DisplayName == "測り直す", "REMEASURE");
         Check(As100201PanelCommand.TryParse("STOP", out c) && c.Kind == As100201PanelCommandKind.Stop && c.DisplayName == "測定停止", "STOP");
@@ -134,7 +138,7 @@ internal static class LearningChecks
             "ACT:NOZZLE:P", "ACT:NOZZLE:X:START", "ACT:NOZZLE:P:start", "ACT:NOZZLE:P:START:1",
             "ACT:NOZZLE:P:UP", "ACT:SPACER:P", "ACT:SPACER:P:UP", "ACT:SPACER:R:DOWN", "ACT:SPACER:P:IN:0.450:0", "ACT:SPACER:P:UP:0.45:0", "ACT:SPACER:P:UP:.4500:0",
             "ACT:SPACER:P:UP:0.450", "ACT:SPACER:P:UP:0.450:2", "ACT:SPACER:P:UP:0.450:+0", "ACT:SPACER:P:UP:0.450:na", "ACT:SPACER:P:UP:0.450:+2:1",
-            "act:mag", "DONE ", "UNDO:1", "HOLD", "HOLD:1", "PC_go", "PHASE:", "PHASE:PC3", "PHASE:pc1", "PHASE:PC1:NOZZLE", "VALVE:1", "STOP ", "REMEASURE:PC1",
+            "act:mag", "DONE ", "UNDO:1", "HOLD", "HOLD:1", "PC_go", "PHASE:", "PHASE:PC4", "PHASE:CR0", "PHASE:pc1", "PHASE:PC1:NOZZLE", "VALVE:1", "STOP ", "REMEASURE:PC1",
             "DIAG_FRAME:1:250", "AS100201_PANEL_READY:1", "" })
             Check(!As100201PanelCommand.TryParse(bad, out _), "accepted bad panel line: " + bad);
         Check(As100201PanelProtocol.Ack(As100201PanelCommand.Parse("ACT:NOZZLE:P:START")) == "ACK:ACT:NOZZLE:P:START", "ACK format");
@@ -160,7 +164,9 @@ internal static class LearningChecks
         // 直前の記録の知らせ(版 5)。
         Check(As100201PanelProtocol.Last(null) == "LAST:", "LAST none");
         // 版 6(2026-11-27、Arduino のスイッチを Tab5 にまとめた)。版 5 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:7") is null, "panel version 7 rejected");
+        // 版 8(2026-12-01、位相3 を足し STATE: の電流が 6 つになった)。版 7 までのスケッチは書き込み直しを求める。
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:8") is null, "panel version 8 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:7")?.Contains("版 7") == true, "panel version 7 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:6")?.Contains("版 6") == true, "panel version 6 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:5")?.Contains("版 5") == true, "panel version 5 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:4")?.Contains("版 4") == true, "panel version 4 accepted");
@@ -173,8 +179,9 @@ internal static class LearningChecks
             As100201PanelProtocol.TryParseScreen("NOZZLE:P", out screen) && screen == As100201PanelScreen.NozzleP &&
             As100201PanelProtocol.TryParseScreen("NOZZLE:R", out screen) && screen == As100201PanelScreen.NozzleR &&
             !As100201PanelProtocol.TryParseScreen("NOZZLE:X", out _) && !As100201PanelProtocol.TryParseScreen("home", out _), "screen lines");
-        Check(As100201PanelProtocol.State(true, "PC2", false, As100201SwitchSettings.Defaults) == "STATE:L:PC2:0:0U:255U:136D:-238D" &&
-            As100201PanelProtocol.State(false, null, true, As100201SwitchSettings.Defaults with { CrSinglePhaseDegrees = 145 }) == "STATE:N:-:1:0U:255U:119D:-238D" &&
+        Check(As100201PanelProtocol.State(true, "PC2", false, As100201SwitchSettings.Defaults) == "STATE:L:PC2:0:0U:255U:31D:136D:-238D:-31D" &&
+            As100201PanelProtocol.State(false, null, true, As100201SwitchSettings.Defaults with { CrSinglePhaseDegrees = 145 }) == "STATE:N:-:1:0U:255U:31D:119D:-238D:-31D" &&
+            As100201PanelProtocol.State(true, "CR3", false, As100201SwitchSettings.Defaults with { PcTriplePhaseDegrees = 172 }) == "STATE:L:CR3:0:0U:255U:27D:136D:-238D:-31D" &&
             As100201PanelProtocol.State(true, "M", false, As100201SwitchSettings.Defaults).StartsWith("STATE:L:M:0:", StringComparison.Ordinal), "STATE line");
         // 位相の点の電流(版 7。三角波 10.2Vpp・5V = 30mA。0° は 0 から上り、90° が山、270° が谷)。
         static bool Near((double Milliamps, bool Rising) actual, double milliamps, bool rising) =>
@@ -630,7 +637,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:7";
+        public string HelloReply = "AS100201_PANEL_READY:8";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -707,7 +714,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 9"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:7";
+        link.HelloReply = "AS100201_PANEL_READY:8";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }
