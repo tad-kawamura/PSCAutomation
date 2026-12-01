@@ -87,6 +87,25 @@ internal sealed partial class MainForm : Form
     // WF1973 のオフセットが 0 でないかもしれない(DC のボタンを押した。版 12)。0 を送り終えたら下ろす。
     private bool _wf1973OffsetMayBeSet;
 
+    // WF1973 の出力を OFF にする(2026-12-01 人の要望。SN207 でスペーサーを変える前に「バルブを動かす」を押しても指令信号が出たままだった)。
+    // 次に発振器のボタンを押せば、StartWithPhaseAsync が出力を ON に戻す。失敗してもログに出すだけで、バルブを動かすの記録は続ける。
+    private void StopWaveformOutput(string reason)
+    {
+        if (_wf1973 is null) return;
+        ++_waveformRequestVersion;   // 途中の出し直しがあれば残りを送らせない
+        try
+        {
+            _wf1973.StopOutput();
+            _lastWaveform = null;    // 出していないので、次の測定に前の位相を書かない
+            AppendLog($"WF1973 出力停止：{reason}");
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"WF1973 の出力を止められませんでした（{reason}）：{ex.Message}");
+            _panel?.TrySend(As100201PanelProtocol.Message('E', $"発振器の出力を止められませんでした：{ex.Message}"));
+        }
+    }
+
     private async Task<bool> RestartWaveformAsync(As100201Switch pressed, CancellationToken cancel)
     {
         if (_wf1973 is null) throw new InvalidOperationException("発振器（WF1973）が接続されていません。");

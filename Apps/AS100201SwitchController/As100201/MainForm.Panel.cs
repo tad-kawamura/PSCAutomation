@@ -7,7 +7,7 @@ namespace PSCAutomation.Apps.AS100201SwitchController;
 //   - PC / CR(PHASE:): 位相を出し直し、止まっていれば測り始める。測っている間に押したら、区切らずに位相だけ出し直す
 //     (版 8、2026-12-01 人の決定。それまでは学習モードの 1 画面目だけ止めて保存してから測り直していたが、LOGGER の線が消えるため)。
 //     PC と CR が 1 本の xdt に混ざることがあるので、測定の行の「側」とファイル名には、その測定で使った位相を全部書く
-//   - バルブを動かす(VALVE): 測っていれば止めて保存する(パネルは操作の画面へ移る)
+//   - バルブを動かす(VALVE): 測っていれば止めて保存し、WF1973 の出力を OFF にする(パネルは操作の画面へ移る。出力 OFF は 2026-12-01 午後から)
 //   - 測り直す(REMEASURE): 保存して、同じ位相ですぐ測り直す(ノズルの画面。線が重なって見にくくなったとき)
 //   - 測定停止(STOP): 通常モードの 1 画面目。PC の画面の「測定停止」も同じ(Tab5 が切れたとき用)
 // 止めてから測り始めるまでは LOGGER が止まりきるのを待つので数秒かかる。その間はパネルの処理中(PanelBusy)として、
@@ -289,6 +289,8 @@ internal sealed partial class MainForm : Form
                 }
                 _panel.TrySend(As100201PanelProtocol.Ack(command));
                 StopForPanel(command, As100201LearningSession.StopByValve);
+                // 指令信号も止める(2026-12-01 人の要望。バルブ・スペーサーを触る間に出し続けない)。
+                StopWaveformOutput(command.DisplayName);
                 if (IsLearningMode) AfterLearningChange();
                 break;
             case As100201PanelCommandKind.Stop:

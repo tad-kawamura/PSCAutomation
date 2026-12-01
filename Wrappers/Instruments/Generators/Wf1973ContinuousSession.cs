@@ -118,6 +118,15 @@ public sealed class Wf1973ContinuousSession : IDisposable
         return true;
     }
 
+    // 出力を OFF にする(2026-12-01 追加。AS100201SwitchController の「バルブを動かす」で指令信号を止めるため)。
+    // 振幅・周波数・オフセット・位相・形は変えない。次の StartWithPhaseAsync で出力を ON に戻す。
+    public void StopOutput()
+    {
+        var instrument = _instrument ?? throw new ObjectDisposedException(nameof(Wf1973ContinuousSession));
+        instrument.Write(":OUTPut:STATe OFF");
+        _outputEnabled = false;
+    }
+
     public void Dispose()
     {
         _instrument?.Dispose();

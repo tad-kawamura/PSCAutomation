@@ -80,7 +80,15 @@ internal static class Program
             ":SOURce:VOLTage 0;PHASe 0;FREQuency:FIXed 0.02", ":SOURce:VOLTage:OFFSet 0", ":SOURce:PHASe:INITiate",
             ":SOURce:VOLTage 10.2;PHASe 350;FREQuency:FIXed 0.02", ":SOURce:VOLTage:OFFSet 0", ":SOURce:PHASe:INITiate" }),
             "DC command sequence: " + string.Join(" | ", fake.Commands));
-        Pass("PC/CR command order (default phases 350° / 140°), invariant numbers, repeated restart without OFF/ON; DC +-5 V as 0 Vpp + offset, back to triangle (v12)");
+        // 2026-12-01 午後: バルブを動かすで出力 OFF(StopOutput)。設定は送らず OFF だけ。次の押下で ON に戻る。
+        fake.Commands.Clear();
+        wf.StopOutput();
+        Check(fake.Commands.SequenceEqual(new[] { ":OUTPut:STATe OFF" }), "stop output: " + string.Join(" | ", fake.Commands));
+        Check(await wf.StartWithPhaseAsync(As100201WaveformSettings.Continuous, As100201WaveformSettings.CrPhaseDegrees, () => false) &&
+            fake.Commands[^1] == ":OUTPut:STATe ON" && fake.Commands.Count(c => c == ":OUTPut:STATe ON") == 1, "output ON after stop: " + string.Join(" | ", fake.Commands));
+        Check(await wf.StartWithPhaseAsync(As100201WaveformSettings.Continuous, As100201WaveformSettings.PcPhaseDegrees, () => false) &&
+            fake.Commands.Count(c => c == ":OUTPut:STATe ON") == 1, "output ON sent twice after stop");
+        Pass("PC/CR command order (default phases 350° / 140°), invariant numbers, repeated restart without OFF/ON; DC +-5 V as 0 Vpp + offset, back to triangle (v12); StopOutput sends OFF only and the next press turns it ON once");
 
         for (int boundary = 1; boundary <= 3; boundary++)
         {
