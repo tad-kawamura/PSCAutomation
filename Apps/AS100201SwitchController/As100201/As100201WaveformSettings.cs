@@ -26,6 +26,15 @@ internal static class As100201WaveformSettings
     public const double DcVolts = 5.0;
     public static GeneratorContinuousSettings Dc(bool positive) => new(0, FrequencyHz, positive ? DcVolts : -DcVolts);
 
+    // DC から三角波に戻すときの手順(2026-12-01、実機で見つけた不具合の直し)。
+    // WF1973 へは振幅 → オフセットの順に送るので、オフセット ±5V のまま振幅 10.2Vpp を送ると、山が 10.1V になって
+    // 本体の上限(±10V)を超え、振幅が受け付けられずに 0V のまま残った(人の報告: DC+5V のあと PC を押しても振幅 0V)。
+    // オフセットが 0 でないかもしれないときは、先に振幅 0V・オフセット 0V を送ってから目的の設定を送る。
+    public static GeneratorContinuousSettings Zero { get; } = new(0, FrequencyHz, 0);
+
+    public static IReadOnlyList<GeneratorContinuousSettings> StepsTo(GeneratorContinuousSettings target, bool offsetMayBeSet) =>
+        offsetMayBeSet && target.AmplitudeVpp > 0 ? [Zero, target] : [target];
+
     // 指令の電圧から電流への換算(2026-11-27 人。5V = 30mA。雛形の「電流モニタ」CH の換算と同じ)。
     // タッチパネルの発振器のボタンに、位相の代わりに電流で出すのに使う(位相の入力・台帳は ° のまま)。
     public const double MilliampsPerVolt = 30.0 / 5.0;

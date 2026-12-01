@@ -84,6 +84,9 @@ internal sealed partial class MainForm : Form
 
     // WF1973 を選んだ位相で出し直す(出力中は OFF にせず、選んだ位相へ同期し直す)。終わったら true。
     // VISA は STA の UI スレッドで扱う。cancel が止まれと言ったら残りを送らずに false。
+    // WF1973 のオフセットが 0 でないかもしれない(DC のボタンを押した。版 12)。0 を送り終えたら下ろす。
+    private bool _wf1973OffsetMayBeSet;
+
     private async Task<bool> RestartWaveformAsync(As100201Switch pressed, CancellationToken cancel)
     {
         if (_wf1973 is null) throw new InvalidOperationException("発振器（WF1973）が接続されていません。");
@@ -99,9 +102,15 @@ internal sealed partial class MainForm : Form
         {
             var restartTimer = System.Diagnostics.Stopwatch.StartNew();
             using var restartObservation = PcDelayObservation.Begin("WF1973.StartWithPhase:" + pressed.Line);
-            bool completed = await _wf1973.StartWithPhaseAsync(settings, phase,
-                () => cancel.IsCancellationRequested || version != _waveformRequestVersion || _closing || IsDisposed || Disposing);
-            if (!completed || IsDisposed) return false;
+            bool Superseded() => cancel.IsCancellationRequested || version != _waveformRequestVersion || _closing || IsDisposed || Disposing;
+            // DC のあとは、先にオフセットを 0 に戻してから三角波を送る(As100201WaveformSettings.StepsTo。2026-12-01 の不具合の直し)。
+            if (dc) _wf1973OffsetMayBeSet = true;
+            foreach (var step in As100201WaveformSettings.StepsTo(settings, _wf1973OffsetMayBeSet))
+            {
+                bool completed = await _wf1973.StartWithPhaseAsync(step, ReferenceEquals(step, settings) ? phase : 0, Superseded);
+                if (!completed || IsDisposed) return false;
+                if (step.OffsetVolts == 0) _wf1973OffsetMayBeSet = false;
+            }
             _lastWaveform = (pressed, phase);
             if (_measurementStarted) RememberMeasurementWaveform();
             AppendLog(dc ? $"WF1973 出力開始：{name}（振幅 0V・オフセット {settings.OffsetVolts:+0.0;-0.0}V）" : $"WF1973 出力開始：{name}（位相 {phase}°）");
