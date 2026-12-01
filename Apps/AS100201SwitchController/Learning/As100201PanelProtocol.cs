@@ -29,7 +29,9 @@ internal sealed class As100201PanelProtocol : IDisposable
     // 版 7(2026-11-27): STATE: の位相 4 つの所を、電流(mA の 10 倍、符号付き)と向き U / D にした(ボタンに mA で出す)。
     // 版 9(2026-12-01): ノズルの画面に「見ただけ」(ACT:NOZZLE:P|R:CHECK)を足した。
     // 版 10(2026-12-01): 番号ごとに最初にノズルの P 側・R 側を確かめる。PC は済んだかを NOZZLECHECK: で知らせる。
-    public const int PanelVersion = 10;
+    // 版 11(2026-12-01): 減磁のちょんちょんを、ノズルと同じく波形を見ながら合わせる画面にした(ACT:DEMAG:TAP:START|DONE|CANCEL、
+    //   画面の位置 DEMAG:TAP、GOTO:DEMAG:TAP)。減磁したらノズルの確認を最初からにする(NOZZLECHECK: が 0:0 になる)。
+    public const int PanelVersion = 11;
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null
@@ -44,6 +46,8 @@ internal sealed class As100201PanelProtocol : IDisposable
     public const string HomeLine = "HOME";
     public const string NozzlePLine = "NOZZLE:P";
     public const string NozzleRLine = "NOZZLE:R";
+    // ちょんちょんで合わせる画面(版 11)。ノズルの画面と同じく測定できる。
+    public const string TapLine = "DEMAG:TAP";
 
     public static bool TryParseScreen(string line, out As100201PanelScreen screen)
     {
@@ -53,6 +57,7 @@ internal sealed class As100201PanelProtocol : IDisposable
             case HomeLine: screen = As100201PanelScreen.Home; return true;
             case NozzlePLine: screen = As100201PanelScreen.NozzleP; return true;
             case NozzleRLine: screen = As100201PanelScreen.NozzleR; return true;
+            case TapLine: screen = As100201PanelScreen.Tapping; return true;
             default: screen = As100201PanelScreen.Home; return false;
         }
     }
@@ -80,6 +85,8 @@ internal sealed class As100201PanelProtocol : IDisposable
 
     // ノズルの画面へ戻す(版 6。「合わせた」を取り消したとき)。GOTO:NOZZLE:P / GOTO:NOZZLE:R。
     public static string GotoNozzle(char side) => "GOTO:NOZZLE:" + side;
+    // ちょんちょんの画面へ戻す(版 11。ちょんちょんの「合わせた」を取り消したとき)。
+    public const string GotoTap = "GOTO:DEMAG:TAP";
 
     // ノズルの確認が済んだか(版 10、2026-12-01 人の決定)。NOZZLECHECK:<P 側 0|1>:<R 側 0|1>。返事は求めない。
     // 学習モードで、今の番号のノズル P 側・R 側を「合わせた」か「見ただけ」で確かめたら 1。番号が無いときは 0:0。
@@ -95,7 +102,7 @@ internal sealed class As100201PanelProtocol : IDisposable
     public event Action? Disconnected;
     public event Action<string>? StatusChanged;
     public event Action<As100201PanelBattery>? BatteryReported;
-    // パネルの画面の位置(HOME / SELECT / NOZZLE:P / NOZZLE:R)。
+    // パネルの画面の位置(HOME / SELECT / NOZZLE:P / NOZZLE:R / DEMAG:TAP)。
     public event Action<As100201PanelScreen>? ScreenChanged;
 
     public As100201PanelProtocol(IAs100201SerialLink link)
@@ -374,12 +381,14 @@ internal sealed class As100201PanelProtocol : IDisposable
 
 // パネルの画面の位置(版 6)。Selecting は操作を選んでいる途中(操作の画面・減磁・スペーサー・取消の確認)で、測定を始めない。
 // NozzleP / NozzleR はノズルの立ち上がりを合わせる画面で、測定できる(測っている間は PC / CR を押しても区切らない)。
+// Tapping は減磁のちょんちょんで合わせる画面(版 11)。ノズルの画面と同じく測定でき、PC も CR も押せる。
 internal enum As100201PanelScreen
 {
     Home,
     Selecting,
     NozzleP,
-    NozzleR
+    NozzleR,
+    Tapping
 }
 
 // タッチパネルのスケッチの版がアプリと合わない(書き込み直しが要る)。

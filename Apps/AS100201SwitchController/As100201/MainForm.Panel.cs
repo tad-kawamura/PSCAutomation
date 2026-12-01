@@ -54,6 +54,7 @@ internal sealed partial class MainForm : Form
             if (_panelSelecting) suffix += "　選択中（測定できません）";
             else if (_panelScreen is As100201PanelScreen.NozzleP or As100201PanelScreen.NozzleR)
                 suffix += $"　ノズル {(_panelScreen == As100201PanelScreen.NozzleP ? 'P' : 'R')} 側を合わせています";
+            else if (_panelScreen == As100201PanelScreen.Tapping) suffix += "　ちょんちょんで減磁しています";
             if (PanelBusy) suffix += "　処理中";
         }
         _panelValueLabel.Text = _panel.InputReady ? "タッチパネル　接続済み" + suffix
@@ -207,6 +208,7 @@ internal sealed partial class MainForm : Form
             As100201PanelScreen.Selecting => "タッチパネルで操作を選んでいます。選び終わるまで測定を始めません。",
             As100201PanelScreen.NozzleP => "タッチパネル：ノズル P 側の立ち上がりを合わせる画面です（CR は押せません）。",
             As100201PanelScreen.NozzleR => "タッチパネル：ノズル R 側の立ち上がりを合わせる画面です（PC は押せません）。",
+            As100201PanelScreen.Tapping => "タッチパネル：ちょんちょんで減磁する画面です（PC・CR とも押せます。「合わせた」まで区切りません）。",
             _ => "タッチパネルが 1 画面目に戻りました。測定を始められます。"
         });
         RefreshReadiness();

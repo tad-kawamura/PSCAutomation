@@ -119,7 +119,8 @@ internal sealed partial class MainForm : Form
             (As100201PanelProtocol.HomeLine, "1 画面目（HOME）"),
             (As100201PanelProtocol.SelectingLine, "選んでいる途中（SELECT）"),
             (As100201PanelProtocol.NozzlePLine, "ノズル P 側を合わせている"),
-            (As100201PanelProtocol.NozzleRLine, "ノズル R 側を合わせている")
+            (As100201PanelProtocol.NozzleRLine, "ノズル R 側を合わせている"),
+            (As100201PanelProtocol.TapLine, "ちょんちょんで減磁している")   // 版 11
         ];
         foreach (var s in screens) screen.Items.Add(s.Text);
         screen.SelectedIndex = 0;

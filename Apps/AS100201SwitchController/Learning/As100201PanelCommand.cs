@@ -18,7 +18,8 @@ internal enum As100201PanelCommandKind
     Remeasure,
     // 「測定停止」(版 6、通常モードの 1 画面目)
     Stop,
-    // ノズルの画面の「戻る」(版 6、押し間違い)。合わせ始めの行を取り消す
+    // ノズルの画面の「戻る」(版 6、押し間違い)。合わせ始めの行を取り消す。
+    // 版 11: ちょんちょんの画面の「戻る」(ACT:DEMAG:TAP:CANCEL)も同じ扱い(Operation は Demagnetize)
     NozzleCancel
 }
 
@@ -33,6 +34,7 @@ internal enum As100201Operation
 }
 
 // ノズルの立ち上がりを合わせる作業の段階(版 6、2026-11-26 承認)。ノズル以外は None。
+// 版 11(2026-12-01、人の要望): 減磁のちょんちょんも波形を見ながら合わせるので、合わせ始め(Start)と合わせた(Aligned)を使う。
 internal enum As100201NozzleStep
 {
     None,
@@ -48,6 +50,7 @@ internal enum As100201NozzleStep
 // 2 画面目以降の選択と取消の確認はパネルの中で完結し、PC には確定した 1 行だけが届く。
 //   ACT:MAG / ACT:DEMAG:FULL|TAP / ACT:NOZZLE:P|R:START|DONE|CHECK(CHECK は版 9)/ ACT:SPACER:P|R:UP|DOWN:<厚さ>:<差> / DONE / UNDO
 //   PHASE:PC1|PC2|PC3|CR1|CR2|CR3(位相3 は版 8) / VALVE / REMEASURE / STOP / ACT:NOZZLE:P|R:CANCEL
+//   ACT:DEMAG:TAP:START|DONE|CANCEL(版 11。ちょんちょんの合わせ始め・合わせた・戻る)
 // 版 3(2026-11-13、人の指示): スペーサーは向きのあとに厚さ(箱の表示、mm。例 0.450)と、表示との差(μm。例 +2 / -1 / 0、
 // 測っていなければ NA)を選ぶ。台帳に書く言葉(操作・方向・程度・厚さ)はここで決める。スペーサーの差は「程度」の列に書く。
 // 版 5(2026-11-26、人の決定): 操作の行(ACT:、戻るを除く)の後ろに :MOVED(測定中に動かした)が付くことがある。
@@ -130,11 +133,16 @@ internal readonly record struct As100201PanelCommand(
                 case As100201PanelCommandKind.Valve: return "バルブを動かす";
                 case As100201PanelCommandKind.Remeasure: return "測り直す";
                 case As100201PanelCommandKind.Stop: return "測定停止";
-                case As100201PanelCommandKind.NozzleCancel: return OperationText + " 側（戻る）";
+                case As100201PanelCommandKind.NozzleCancel:
+                    return Operation == As100201Operation.Demagnetize ? $"{OperationText}（{Degree}・戻る）" : OperationText + " 側（戻る）";
             }
             string name = Operation is As100201Operation.NozzleP or As100201Operation.NozzleR
                 or As100201Operation.SpacerP or As100201Operation.SpacerR ? OperationText + " 側" : OperationText;
-            string details = string.Join("・", new[] { NozzleStepText, Direction, Thickness, Degree, Moved ? MovedText : "" }.Where(s => s.Length > 0));
+            // 減磁(版 11 のちょんちょん)は程度を先に書く(例「減磁（ちょんちょん・合わせ始め）」)。
+            string[] parts = Operation == As100201Operation.Demagnetize
+                ? [Degree, NozzleStepText, Moved ? MovedText : ""]
+                : [NozzleStepText, Direction, Thickness, Degree, Moved ? MovedText : ""];
+            string details = string.Join("・", parts.Where(s => s.Length > 0));
             return details.Length == 0 ? name : $"{name}（{details}）";
         }
     }
@@ -187,6 +195,17 @@ internal readonly record struct As100201PanelCommand(
             case "DEMAG" when parts.Length == 3 && parts[2] is "FULL" or "TAP":
                 result = new(line, As100201PanelCommandKind.Operation, As100201Operation.Demagnetize, "",
                     parts[2] == "FULL" ? "しっかり" : "ちょんちょん") { PhaseButton = "" };
+                return true;
+            // 版 11(2026-12-01): ちょんちょんは合わせ始め(START)・合わせた(DONE)・戻る(CANCEL)。
+            // 段階の無い ACT:DEMAG:TAP(版 10 まで)も上で読む(代わりのパネルなど。合わせた と同じく減磁を終えたものとして記録する)。
+            case "DEMAG" when parts.Length == 4 && parts[2] == "TAP" && parts[3] is "START" or "DONE" or "CANCEL":
+                result = parts[3] == "CANCEL"
+                    ? new(line, As100201PanelCommandKind.NozzleCancel, As100201Operation.Demagnetize, "", "ちょんちょん") { PhaseButton = "" }
+                    : new(line, As100201PanelCommandKind.Operation, As100201Operation.Demagnetize, "", "ちょんちょん")
+                    {
+                        PhaseButton = "",
+                        NozzleStep = parts[3] == "START" ? As100201NozzleStep.Start : As100201NozzleStep.Aligned
+                    };
                 return true;
             // 版 9: CHECK(見ただけ。ノズルは動かしていない)を足した。
             case "NOZZLE" when parts.Length == 4 && parts[2] is "P" or "R" && parts[3] is "START" or "DONE" or "CHECK" or "CANCEL":

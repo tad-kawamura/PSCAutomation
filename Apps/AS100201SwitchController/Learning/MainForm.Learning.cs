@@ -292,13 +292,13 @@ internal sealed partial class MainForm : Form
                 _ => As100201LearningSession.StopByPanel
             };
             StopForPanel(command, trigger);
-            char? aligningBefore = _learning.AligningNozzleSide;
+            string? aligningBefore = _learning.AligningGotoLine;
             string reply = _learning.HandleCommand(command);
             _panel.TrySend(reply);
-            // 「合わせた」を取り消したら、パネルを合わせている画面へ戻す(版 6)。
+            // 「合わせた」を取り消したら、パネルを合わせている画面へ戻す(版 6。版 11 でちょんちょんの画面も)。
             if (command.Kind == As100201PanelCommandKind.Undo && aligningBefore is null &&
-                _learning.AligningNozzleSide is char side)
-                _panel.TrySend(As100201PanelProtocol.GotoNozzle(side));
+                _learning.AligningGotoLine is string gotoLine)
+                _panel.TrySend(gotoLine);
         }
         catch (Exception ex)
         {

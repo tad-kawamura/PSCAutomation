@@ -106,7 +106,8 @@ internal sealed class As100201VirtualPanelLink : IAs100201SerialLink
     {
         // 版 6: 1 画面目の発振器・バルブを動かす、ノズルの画面の 合わせ始め・合わせた・測り直す・戻る、通常モードの測定停止。
         var lines = As100201PanelCommand.PhaseButtons.Select(b => "PHASE:" + b).ToList();
-        lines.AddRange(["VALVE", "ACT:MAG", "ACT:DEMAG:FULL", "ACT:DEMAG:TAP"]);
+        // 版 11: ちょんちょんは合わせ始め・合わせた・戻る(段階の無い ACT:DEMAG:TAP は Tab5 から送らなくなった)。
+        lines.AddRange(["VALVE", "ACT:MAG", "ACT:DEMAG:FULL", "ACT:DEMAG:TAP:START", "ACT:DEMAG:TAP:DONE", "ACT:DEMAG:TAP:CANCEL"]);
         foreach (string side in new[] { "P", "R" })
             foreach (string step in new[] { "START", "DONE", "CHECK", "CANCEL" })   // CHECK(見ただけ)は版 9
                 lines.Add($"ACT:NOZZLE:{side}:{step}");

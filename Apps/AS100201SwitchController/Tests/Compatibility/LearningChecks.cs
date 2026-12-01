@@ -42,10 +42,10 @@ internal static class LearningChecks
         panel.Disconnected += () => disconnected++;
         link.LineSent += sent.Add;
 
-        // 並べる行は全部パネルの行として読め、重複がない(版 8: 発振器 6・バルブを動かす・着磁 1・減磁 2・ノズル 6・測り直す・
+        // 並べる行は全部パネルの行として読め、重複がない(版 11: 発振器 6・バルブを動かす・着磁 1・減磁 4(しっかり・ちょんちょん 3)・ノズル 8・測り直す・
         // スペーサー 4・完了・取消・測定停止)。
         var lines = As100201VirtualPanelLink.AllCommands.Select(c => c.Line).ToList();
-        Check(lines.Count == 26 && lines.Distinct().Count() == 26 && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:NA") &&
+        Check(lines.Count == 28 && lines.Distinct().Count() == 28 && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:NA") &&
             lines[0] == "PHASE:PC1" && lines.Contains("VALVE") && lines.Contains("REMEASURE") &&
             lines[^3] == "DONE" && lines[^2] == "UNDO" && lines[^1] == "STOP", "virtual panel command list");
         Check(!link.Press("ACT:MAG") && received.Count == 0, "pressed before connection");
@@ -103,6 +103,13 @@ internal static class LearningChecks
             c.Operation == As100201Operation.Magnetize && c.Direction == "" && c.Degree == "" && c.OperationText == "着磁" && c.DisplayName == "着磁", "MAG");
         Check(As100201PanelCommand.TryParse("ACT:DEMAG:FULL", out c) && c.Operation == As100201Operation.Demagnetize && c.Degree == "しっかり" && c.DisplayName == "減磁（しっかり）", "DEMAG FULL");
         Check(As100201PanelCommand.TryParse("ACT:DEMAG:TAP", out c) && c.Degree == "ちょんちょん", "DEMAG TAP");
+        // 版 11(2026-12-01): ちょんちょんは合わせ始め・合わせた・戻る(ノズルと同じ段階)。
+        Check(As100201PanelCommand.TryParse("ACT:DEMAG:TAP:START", out c) && c.Kind == As100201PanelCommandKind.Operation && c.Operation == As100201Operation.Demagnetize &&
+            c.NozzleStep == As100201NozzleStep.Start && c.Degree == "ちょんちょん" && c.NozzleSide is null && c.DisplayName == "減磁（ちょんちょん・合わせ始め）", "DEMAG TAP START");
+        Check(As100201PanelCommand.TryParse("ACT:DEMAG:TAP:DONE", out c) && c.NozzleStep == As100201NozzleStep.Aligned && c.DisplayName == "減磁（ちょんちょん・合わせた）", "DEMAG TAP DONE");
+        Check(As100201PanelCommand.TryParse("ACT:DEMAG:TAP:CANCEL", out c) && c.Kind == As100201PanelCommandKind.NozzleCancel && c.Operation == As100201Operation.Demagnetize &&
+            c.DisplayName == "減磁（ちょんちょん・戻る）", "DEMAG TAP CANCEL");
+        Check(As100201PanelCommand.TryParse("ACT:DEMAG:TAP:START:MOVED", out c) && c.Moved && c.DisplayName == "減磁（ちょんちょん・合わせ始め・測定中に動かした）", "DEMAG TAP START MOVED");
         // 版 6(2026-11-27): ノズルは方向をやめ、合わせ始め(START)・合わせた(DONE)・戻る(CANCEL)。
         Check(As100201PanelCommand.TryParse("ACT:NOZZLE:P:START", out c) && c.Kind == As100201PanelCommandKind.Operation && c.Operation == As100201Operation.NozzleP &&
             c.NozzleStep == As100201NozzleStep.Start && c.Direction == "" && c.Degree == "" && c.Thickness == "" && c.OperationText == "ノズル P" &&
@@ -138,7 +145,7 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("DONE", out c) && c.Kind == As100201PanelCommandKind.Done && c.Operation is null && c.DisplayName == "完了", "DONE");
         Check(As100201PanelCommand.TryParse("UNDO", out c) && c.Kind == As100201PanelCommandKind.Undo && c.DisplayName == "取消", "UNDO");
         // 版 5 までの行(ノズルの方向・程度、パネルに触れた HOLD、厚さのないスペーサー)は受け付けない。
-        foreach (string bad in new[] { "ACT", "ACT:", "ACT:MAG:1", "ACT:DEMAG", "ACT:DEMAG:HALF", "ACT:NOZZLE:P:IN", "ACT:NOZZLE:R:OUT", "ACT:NOZZLE:P:IN:2",
+        foreach (string bad in new[] { "ACT", "ACT:", "ACT:MAG:1", "ACT:DEMAG", "ACT:DEMAG:HALF", "ACT:DEMAG:FULL:START", "ACT:DEMAG:TAP:CHECK", "ACT:DEMAG:TAP:start", "ACT:DEMAG:TAP:DONE:1", "ACT:DEMAG:TAP:CANCEL:MOVED", "ACT:NOZZLE:P:IN", "ACT:NOZZLE:R:OUT", "ACT:NOZZLE:P:IN:2",
             "ACT:NOZZLE:P", "ACT:NOZZLE:X:START", "ACT:NOZZLE:P:start", "ACT:NOZZLE:P:START:1",
             "ACT:NOZZLE:P:UP", "ACT:SPACER:P", "ACT:SPACER:P:UP", "ACT:SPACER:R:DOWN", "ACT:SPACER:P:IN:0.450:0", "ACT:SPACER:P:UP:0.45:0", "ACT:SPACER:P:UP:.4500:0",
             "ACT:SPACER:P:UP:0.450", "ACT:SPACER:P:UP:0.450:2", "ACT:SPACER:P:UP:0.450:+0", "ACT:SPACER:P:UP:0.450:na", "ACT:SPACER:P:UP:0.450:+2:1",
@@ -170,7 +177,9 @@ internal static class LearningChecks
         // 版 6(2026-11-27、Arduino のスイッチを Tab5 にまとめた)。版 5 までのスケッチは書き込み直しを求める。
         // 版 8(2026-12-01、位相3 を足し STATE: の電流が 6 つになった)。版 7 までのスケッチは書き込み直しを求める。
         // 版 10(2026-12-01、ノズルの確認の画面。PC が NOZZLECHECK: を送る)。版 9 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:10") is null, "panel version 10 rejected");
+        // 版 11(2026-12-01、ちょんちょんの画面)。版 10 までのスケッチは書き込み直しを求める。
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:11") is null, "panel version 11 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:10")?.Contains("版 10") == true, "panel version 10 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:9")?.Contains("版 9") == true, "panel version 9 accepted");
         Check(As100201PanelProtocol.NozzleCheck(true, false) == "NOZZLECHECK:1:0" && As100201PanelProtocol.NozzleCheck(false, true) == "NOZZLECHECK:0:1",
             "NOZZLECHECK line");
@@ -187,6 +196,7 @@ internal static class LearningChecks
             As100201PanelProtocol.TryParseScreen("SELECT", out screen) && screen == As100201PanelScreen.Selecting &&
             As100201PanelProtocol.TryParseScreen("NOZZLE:P", out screen) && screen == As100201PanelScreen.NozzleP &&
             As100201PanelProtocol.TryParseScreen("NOZZLE:R", out screen) && screen == As100201PanelScreen.NozzleR &&
+            As100201PanelProtocol.TryParseScreen("DEMAG:TAP", out screen) && screen == As100201PanelScreen.Tapping && !As100201PanelCommand.TryParse("DEMAG:TAP", out _) &&
             !As100201PanelProtocol.TryParseScreen("NOZZLE:X", out _) && !As100201PanelProtocol.TryParseScreen("home", out _), "screen lines");
         Check(As100201PanelProtocol.State(true, "PC2", false, As100201SwitchSettings.Defaults) == "STATE:L:PC2:0:0U:255U:31D:136D:-238D:-31D" &&
             As100201PanelProtocol.State(false, null, true, As100201SwitchSettings.Defaults with { CrSinglePhaseDegrees = 145 }) == "STATE:N:-:1:0U:255U:31D:119D:-238D:-31D" &&
@@ -198,7 +208,7 @@ internal static class LearningChecks
         Check(Near(As100201WaveformSettings.CurrentAtPhase(0), 0, true) && Near(As100201WaveformSettings.CurrentAtPhase(90), 30.6, false) &&
             Near(As100201WaveformSettings.CurrentAtPhase(180), 0, false) && Near(As100201WaveformSettings.CurrentAtPhase(270), -30.6, true) &&
             Near(As100201WaveformSettings.CurrentAtPhase(359), -0.34, true) && Near(As100201WaveformSettings.CurrentAtPhase(-90), -30.6, true), "current at phase");
-        Check(As100201PanelProtocol.GotoNozzle('R') == "GOTO:NOZZLE:R" && As100201PanelProtocol.Message('E', "x") == "MSG:E:x", "GOTO / MSG lines");
+        Check(As100201PanelProtocol.GotoNozzle('R') == "GOTO:NOZZLE:R" && As100201PanelProtocol.GotoTap == "GOTO:DEMAG:TAP" && As100201PanelProtocol.Message('E', "x") == "MSG:E:x", "GOTO / MSG lines");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:2")?.Contains("版 2") == true, "panel version 2 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:1")?.Contains("版 1") == true, "panel version 1 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_READY:2") is not null && As100201PanelProtocol.CheckHello(null)?.Contains("不明") == true, "Arduino reply accepted as panel");
@@ -542,6 +552,7 @@ internal static class LearningChecks
         Check(s.SelectSerial("SN001", history) && s.AligningNozzleSide is null, "aligning kept across serial");
         Pass("nozzle (v6): START / DONE rows with notes, measurements inside the work, undo of DONE reopens, CANCEL undoes START (other side ignored), missing DONE / START noted, done while aligning, ledger history");
         NozzleCheckGateChecks();
+        TapFlowChecks();
     }
 
     // 3c. 番号ごとに最初にノズルの P 側・R 側を確かめる(版 10、2026-12-01 人の決定)
@@ -576,6 +587,64 @@ internal static class LearningChecks
         Check(s.NozzleChecksDone && s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "gate: done");
         Check(s.SelectSerial("SN002", null) && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "gate: next serial");
         Pass("nozzle check gate (v10): ALIGNED / CHECK of each side opens it, START / CANCEL does not, undo of the checking row closes that side, later nozzle undo keeps it open, reset on serial select / done");
+    }
+
+    // 3d. ちょんちょんは波形を見ながら合わせる・減磁したらノズルの確認から(版 11、2026-12-01 人の要望と決定「減磁はすべて」)
+    private static void TapFlowChecks()
+    {
+        var (s, ledger, _, logs, _) = NewSession(new DateTime(2026, 12, 1, 12, 0, 0), []);
+        var undo = As100201PanelCommand.Parse("UNDO");
+        void CheckBothNozzles()
+        {
+            s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
+            s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK"));
+            Check(s.NozzleChecksDone, "tap: nozzle checks not done");
+        }
+        CheckBothNozzles();
+        s.MeasurementStopped("CR", "CR", "140", As100201LearningSession.StopByValve);
+        // 合わせ始め: 操作の行(程度 ちょんちょん・備考 合わせ始め)。ノズルの確認はまだ済んだまま。
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:START")) == "ACK:ACT:DEMAG:TAP:START" &&
+            ledger.Rows[^1] is { Operation: "減磁", Degree: "ちょんちょん", Note: "合わせ始め" } && s.AligningTap && s.AligningNozzleSide is null &&
+            s.AligningGotoLine == "GOTO:DEMAG:TAP" && s.NozzleChecksDone, "tap start: " + ledger.Rows[^1].Note);
+        // 合わせている間の測定(測り直す)は、その作業の中の測定。
+        s.MeasurementStopped("PC・CR", "PC+CR", "0/140", As100201LearningSession.StopByRemeasure);
+        s.MeasurementStopped("CR", "CR", "140", As100201LearningSession.StopByAligned);
+        Check(s.AligningTap, "tap: still aligning after measurements");
+        // 合わせた: 操作の行(備考 合わせた)。ノズルの確認は最初から(NOZZLECHECK:0:0)。
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:DONE")) == "ACK:ACT:DEMAG:TAP:DONE" &&
+            ledger.Rows[^1] is { Operation: "減磁", Degree: "ちょんちょん", Note: "合わせた" } && !s.AligningTap && s.AligningGotoLine is null &&
+            s.NozzleCheckLine() == "NOZZLECHECK:0:0" && logs.Any(l => l.Contains("ノズルの確認を最初から")), "tap done: " + ledger.Rows[^1].Note);
+        Check(As100201PanelProtocol.Last(s.UndoTarget).EndsWith(" 減磁（合わせた・ちょんちょん）"), "tap done LAST: " + As100201PanelProtocol.Last(s.UndoTarget));
+        // 合わせたを取り消すと、合わせている状態とノズルの確認(済んだ)に戻る。
+        Check(s.HandleCommand(undo) == "ACK:UNDO" && s.AligningTap && s.AligningGotoLine == "GOTO:DEMAG:TAP" && s.NozzleChecksDone, "tap undo done reopens");
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:DONE")) == "ACK:ACT:DEMAG:TAP:DONE" && !s.NozzleChecksDone, "tap done again");
+        // 確認の画面からノズルを確かめ直すと、また済む。
+        CheckBothNozzles();
+        // 戻る(押し間違い): 合わせ始めを取り消す。ノズルの確認は済んだまま。
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:START"));
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:CANCEL")) == "ACK:ACT:DEMAG:TAP:CANCEL" &&
+            ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Undo, Operation: "減磁" } && ledger.Rows[^1].Note.EndsWith("（戻る）") &&
+            !s.AligningTap && s.NozzleChecksDone, "tap cancel: " + ledger.Rows[^1].Note);
+        // ノズルの戻るでは、ちょんちょんの合わせ始めは取り消さない。
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:START"));
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CANCEL")) == "ACK:ACT:NOZZLE:P:CANCEL" && s.AligningTap, "nozzle cancel undid tap start");
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:CANCEL"));
+        // しっかりも減磁なので、記録した時点でノズルの確認から。取り消せば済んだに戻る。
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:FULL")) == "ACK:ACT:DEMAG:FULL" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "full demag resets checks");
+        Check(s.HandleCommand(undo) == "ACK:UNDO" && s.NozzleChecksDone, "undo full demag restores checks");
+        // 着磁では戻さない(着磁のあとは必ず減磁する)。スペーサーでも戻さない。
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:MAG"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:P:UP:0.450:NA"));
+        Check(s.NozzleChecksDone, "mag / spacer reset checks");
+        // 減磁のあと片側だけ確かめてから、その確認を取り消しても、減磁前には戻らない(取消は直前の 1 件だけ)。
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:FULL"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
+        Check(s.HandleCommand(undo) == "ACK:UNDO" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "undo check after demag");
+        // 合わせている途中で完了: 備考に「減磁 の合わせた なし」。
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:START"));
+        Check(s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE" && ledger.Rows[^1].Note.Contains("減磁 の合わせた なし") && !s.AligningTap,
+            "done while tapping: " + ledger.Rows[^1].Note);
+        Pass("tap demag (v11): START / DONE / CANCEL rows (degree ちょんちょん), measurements inside the work, DONE and FULL reset the nozzle checks (undo restores, GOTO:DEMAG:TAP), MAG / spacer do not, done while tapping noted");
     }
 
     // 4. 書けないときの停止と再試行
@@ -697,7 +766,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:10";
+        public string HelloReply = "AS100201_PANEL_READY:11";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -774,7 +843,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:10";
+        link.HelloReply = "AS100201_PANEL_READY:11";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }

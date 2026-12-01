@@ -88,6 +88,11 @@ internal sealed class As100201LearningSession
         "ノズル R" => 'R',
         _ => null
     };
+    // ちょんちょんで合わせている途中(版 11。合わせ始めの行は操作「減磁」)。
+    public bool AligningTap => _nozzleStart?.Row.Operation == "減磁";
+    // 合わせている画面へ Tab5 を戻す行(「合わせた」を取り消したとき)。合わせていなければ null。
+    public string? AligningGotoLine => AligningNozzleSide is char side ? As100201PanelProtocol.GotoNozzle(side)
+        : AligningTap ? As100201PanelProtocol.GotoTap : null;
 
     // 今の番号のノズルを確かめたか(版 10)。番号が無いときは false。
     public bool NozzleCheckedP => SerialNumber is not null && _nozzleCheckedP is not null;
@@ -390,6 +395,7 @@ internal sealed class As100201LearningSession
     }
 
     // ノズルの画面の「戻る」(押し間違い、版 6)。合わせ始めの行を取り消す行を足す(測ったものは測定のまま残る)。
+    // 版 11: ちょんちょんの画面の「戻る」も同じ(合わせ始めの行の操作は「減磁」)。
     private string RecordNozzleCancel(As100201PanelCommand command)
     {
         if (_nozzleStart is not As100201UndoTarget start || start.Row.Operation != command.OperationText)
@@ -409,7 +415,7 @@ internal sealed class As100201LearningSession
         if (!_measuredSinceNozzleStart) _lastEventIsMeasurement = start.MeasurementBefore;
         _nozzleStart = null;
         _undoable = null;
-        Log?.Invoke($"取消を記録：{start.Description} を無効にしました（ノズルの画面の「戻る」）");
+        Log?.Invoke($"取消を記録：{start.Description} を無効にしました（{(AligningTapRow(start) ? "ちょんちょん" : "ノズル")}の画面の「戻る」）");
         return As100201PanelProtocol.Ack(command);
     }
 
@@ -462,7 +468,24 @@ internal sealed class As100201LearningSession
         }
         Log?.Invoke($"操作 {command.DisplayName} を記録" + (notes.Count == 0 ? "" : $"（{row.Note}）"));
         if (endsNozzle) RememberNozzleCheck(command.NozzleSide, _undoable);
+        // 版 11(2026-12-01、人の決定「減磁はすべて」): 減磁はバルブを動かしたことになるので(立ち上がりが動く)、
+        // しっかりは記録した時点、ちょんちょんは「合わせた」の時点で、ノズルの確認を最初からにする。
+        // 着磁のあとは必ず減磁するので、着磁では戻さない。取り消せば元の確認に戻す。
+        if (command.Operation == As100201Operation.Demagnetize && command.NozzleStep != As100201NozzleStep.Start)
+            ResetNozzleChecksForDemag();
         return As100201PanelProtocol.Ack(command);
+    }
+
+    private static bool AligningTapRow(As100201UndoTarget target) => target.Row.Operation == "減磁";
+
+    // 減磁を記録した(版 11)。ノズルの確認を最初からにし、取り消したときに戻せるよう前の確認を減磁の行に覚える。
+    private void ResetNozzleChecksForDemag()
+    {
+        if (_undoable is not As100201UndoTarget demag) return;
+        _undoable = demag with { NozzleChecksBefore = (_nozzleCheckedP, _nozzleCheckedR) };
+        bool hadChecks = _nozzleCheckedP is not null || _nozzleCheckedR is not null;
+        _nozzleCheckedP = _nozzleCheckedR = null;
+        if (hadChecks) Log?.Invoke("減磁したので、ノズルの確認を最初からにしました（Tab5 はノズルの確認の画面に戻ります）。");
     }
 
     // ノズルを確かめた(版 10)。その側で最初の行だけ覚える。両方そろったらログに出す。
@@ -554,6 +577,13 @@ internal sealed class As100201LearningSession
         Log?.Invoke(target.IsMeasurement
             ? $"取消を記録：測定 {target.Description}（{target.Row.File}）を使わないにしました"
             : $"取消を記録：{target.Description} を無効にしました");
+        // 減磁を取り消したら、減磁の前のノズルの確認に戻す(版 11)。
+        if (target.NozzleChecksBefore is var (checkedP, checkedR))
+        {
+            _nozzleCheckedP = checkedP;
+            _nozzleCheckedR = checkedR;
+            if (NozzleChecksDone) Log?.Invoke("減磁を取り消したので、ノズルの確認は済んだに戻しました。");
+        }
         ForgetNozzleCheck(target);
         return As100201PanelProtocol.Ack(command);
     }
@@ -656,6 +686,8 @@ internal sealed record As100201UndoTarget(As100201LedgerRow Row, bool Measuremen
     public string Label { get; init; } = "";
     // 取り消すと、ノズルの合わせている状態に戻る(「合わせた」の行のとき、その合わせ始め。版 6)。
     public As100201UndoTarget? ReopensNozzle { get; init; }
+    // 減磁の行(版 11)で、記録する前のノズルの確認(P 側・R 側を確かめた行)。取り消したらこれに戻す。減磁以外は null。
+    public (As100201UndoTarget? P, As100201UndoTarget? R)? NozzleChecksBefore { get; init; }
 
     // パネルの確認とログに出す説明。測定は「10:15:03 PC（2回押し）」、操作は「10:15:03 ノズル P（近づける）」。
     public string Description
