@@ -46,7 +46,9 @@ internal sealed class As100201PanelProtocol : IDisposable
     //   「合わせた」と同じくノズルの確認を最初からにする。Tab5 は操作の画面へ進む(次の操作が原因と結果として台帳に並ぶ)。
     // 版 18(2026-12-02): 上の帯の「一時停止」(PAUSE)。測っていれば止めて保存し(停止のきっかけ「一時停止」)、WF1973 の出力も止める。
     //   台帳にほかの行は書かず、画面・合わせている途中・①②は変えない。番号が無くても受け付ける。
-    public const int PanelVersion = 18;
+    // 版 19(2026-12-02): 手順外の手直しの区切り(ACT:REWORK:START|DONE)。始めから終えまでは手直し中(PC → Tab5 の REWORK:0|1)。
+    //   手直し中の測定の行の備考に「手直し中」、完了・バルブを動かす・ほかの操作は断る。終えたらノズルの確認(①②)から。
+    public const int PanelVersion = 19;
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null
@@ -113,6 +115,11 @@ internal sealed class As100201PanelProtocol : IDisposable
     // 着磁・減磁・スペーサー・番号を決めたとき・完了で 0 に戻る(ノズルの確認と同じ)。
     public const string MaxFlowCheckPrefix = "MAXFLOWCHECK:";
     public static string MaxFlowCheck(bool done) => MaxFlowCheckPrefix + (done ? 1 : 0);
+
+    // 手順外の手直しの途中か(版 19、2026-12-02 人の相談と選択)。REWORK:<0|1>。NOZZLECHECK: と同じ時に届く。返事は求めない。
+    // Tab5 は 1 のあいだ 1 画面目に「手直し中（手順外）」を出し、「バルブを動かす」の所を「手直しを終えた」にし、完了を押せなくする。
+    public const string ReworkPrefix = "REWORK:";
+    public static string Rework(bool reworking) => ReworkPrefix + (reworking ? 1 : 0);
 
     // 後から分かった知らせ(版 6。測り始められなかった、など)。MSG:E:<文>(異常)/ MSG:W:<文>(注意)/ MSG:I:<文>。
     public static string Message(char kind, string text) => $"MSG:{kind}:{text}";

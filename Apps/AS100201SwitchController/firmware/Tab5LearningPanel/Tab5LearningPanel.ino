@@ -141,8 +141,15 @@
 //   - 押すと PAUSE を送る。PC は測っていれば止めて保存し(停止のきっかけ「一時停止」)、WF1973 の出力も止める。
 //     台帳にほかの行は書かず、画面・合わせている途中・①②は変えない。再開は発振器のボタン
 //
+// 版 19(2026-12-02、人の相談と選択。SPEC_調整操作の記録.md「版 19 の変更」): 手順外の手直しの区切り
+//   - 作業者の手順に無い大きな手直し(SN208)は中身を記録せず、始めと終わりだけを残す
+//   - 操作の画面の下の段に横長の「手順外の手直しを始める」(ACT:REWORK:START)。押すと 1 画面目へ
+//   - 手直し中(PC が REWORK:1 で知らせる)は、1 画面目の上に帯「手直し中（手順外）」を出し、「バルブを動かす」の所を
+//     「手直しを終えた」(ACT:REWORK:DONE)にし、完了を押せなくする。①②の確認の画面は出さない
+//   - 終えたら PC が①②を最初からにするので、ノズルの確認の画面になる
+//
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
-//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:18 を返す(この道が今の道になる)
+//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:19 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
@@ -162,6 +169,8 @@
 //   PC → パネル  GOTO:NOZZLE:P|R / GOTO:DEMAG:TAP(「合わせた」を取り消したとき、ノズル・ちょんちょんの画面へ戻す。後者は版 11)/ MSG:<E|W|I>:<文>(後から分かった知らせ)
 //   PC → パネル  NOZZLECHECK:<0|1>:<0|1>  今の番号のノズル P 側・R 側を確かめたか(版 10)。LAST: と同じ時に届く(1 秒ごと)
 //   PC → パネル  MAXFLOWCHECK:<0|1>  最大流量の確認が済んだか(版 14)。NOZZLECHECK: と同じ時に届く
+//   PC → パネル  REWORK:<0|1>  手順外の手直しの途中か(版 19)。NOZZLECHECK: と同じ時に届く
+//   パネル → PC  ACT:REWORK:START|DONE(版 19。手順外の手直しを始める・終えた)
 //   PC → パネル  JUDGE:<…>(版 13)/ MAXFLOW:<…>(版 14)  判定・最大流量の確認の結果
 //   パネル → PC  JUDGE(版 13)/ ACT:MAXFLOW:DONE(版 14)
 //   Arduino 向けの AS100201_PING や知らない行は無視する。
@@ -179,7 +188,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:18";  // 版 18。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:19";  // 版 19。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -252,7 +261,7 @@ const bool FLIP_LANDSCAPE = false;
 // ---- 色 ----------------------------------------------------------------
 uint16_t C_BG, C_HEADER, C_TEXT, C_SUBTEXT, C_OP, C_DONE, C_UNDO, C_BACK, C_SELECTED, C_UNSELECTED,
     C_DISABLED, C_DISABLED_TEXT, C_PRESSED, C_YES, C_MSG_INFO, C_MSG_OK, C_MSG_WARN, C_MSG_ERROR, C_MSG_WARN_TEXT,
-    C_PC, C_CR, C_VALVE, C_PICK_OUT;
+    C_PC, C_CR, C_VALVE, C_PICK_OUT, C_REWORK;
 
 // ---- 画面とボタン -------------------------------------------------------
 // 版 6: OPS(操作の画面)を足し、NOZZLE はノズルの立ち上がりを合わせる画面にした。
@@ -267,7 +276,7 @@ enum ButtonId : uint8_t {
   B_BACK, B_FULL, B_TAP, B_UP, B_DOWN, B_YES, B_NO,
   B_TAB, B_THICK, B_MOVED,
   B_PHASE, B_VALVE, B_STOP, B_ALIGNED, B_REMEASURE, B_CHECKED, B_FAILED, B_TAP_DONE, B_TAP_FAILED, B_DC,
-  B_JUDGE, B_CLOSE, B_FLOW_DONE, B_PAUSE
+  B_JUDGE, B_CLOSE, B_FLOW_DONE, B_PAUSE, B_REWORK_START, B_REWORK_DONE
 };
 
 // 発振器のボタン(版 6)。PHASE:<名前> で送る。位相の値は PC が STATE: で知らせる(PC の画面の位相の欄)。
@@ -361,6 +370,8 @@ String judgeTexts[4];
 String judgeRanges[2];
 // 版 14: 今の番号の最大流量の確認(②)が済んだか(PC が MAXFLOWCHECK: で知らせる。届くまでは済んでいない)。
 bool maxFlowChecked = false;
+// 版 19: 今の番号が手順外の手直しの途中か(PC が REWORK: で知らせる。届くまでは手直し中でない)。
+bool reworking = false;
 // 版 14: PC から届いた最大流量の確認の結果。0 PC・1 CR。印は 'H' 高い / 'M' 合う / 'L' 低い / 'N' 読めなかった。
 char flowLevels[2] = {'N', 'N'};
 String flowTexts[2];
@@ -414,6 +425,8 @@ String describe(const String& line) {
   if (line == "JUDGE") return "判定";   // 版 13
   if (line == "ACT:MAXFLOW:DONE") return "最大流量を確認した";   // 版 14
   if (line == "PAUSE") return "一時停止";   // 版 18
+  if (line == "ACT:REWORK:START") return "手順外の手直しを始める";   // 版 19
+  if (line == "ACT:REWORK:DONE") return "手順外の手直しを終えた";
   // 版 12: DC のボタン。
   if (line == "PHASE:DCP") return "DC+5V";
   if (line == "PHASE:DCN") return "DC-5V";
@@ -737,7 +750,8 @@ void handleLine(Path from, const String& line) {
     // 完了のあと(番号が無い。LAST:X:)は番号の案内が先に出るので、ここでは知らせない。
     // 版 17: 操作の画面にいるとき(ちょんちょんの「合わせられない」のあと、次の操作を選んでいる)は、
     // 「次の操作を選んでください」を消さない(①からやり直すことはそちらにも書いてある)。
-    else if (wasDone && !nozzleChecksDone() && panelMode == 'L' && lastRecordKind != 'X' && screen != OPS)
+    // 版 19: 手直しを始めたとき(PC は①を最初からにする)も、手直しの知らせを消さない。
+    else if (wasDone && !nozzleChecksDone() && panelMode == 'L' && lastRecordKind != 'X' && screen != OPS && !reworking)
       setMessage(MSG_INFO, "ノズルの確認からです", "着磁・減磁・スペーサーのあとは、ノズルの位置を P 側・R 側とも確かめ直してください");
     dirty = true;
     return;
@@ -747,6 +761,14 @@ void handleLine(Path from, const String& line) {
     bool done = line.charAt(13) == '1';
     if (done == maxFlowChecked) return;
     maxFlowChecked = done;
+    dirty = true;
+    return;
+  }
+  if (line.startsWith("REWORK:") && line.length() == 8) {
+    // 手順外の手直しの途中か(版 19)。1 のあいだ 1 画面目に帯と「手直しを終えた」を出す。
+    bool now = line.charAt(7) == '1';
+    if (now == reworking) return;
+    reworking = now;
     dirty = true;
     return;
   }
@@ -847,6 +869,19 @@ void handleLine(Path from, const String& line) {
     if (target == "ACT:MAXFLOW:DONE") {
       // 版 14: 受け付けられた。結果(MAXFLOW:)が届くまで数秒かかる。
       setMessage(MSG_INFO, "最大流量を読んでいます…", "測定を止めて保存し、±30mA の流量を読んでいます");
+      return;
+    }
+    // 版 19: 手順外の手直し。PC の REWORK: を待たずに切り替える(続いて届く NOZZLECHECK:0:0 で「ノズルの確認からです」を
+    // 出さないため。PC は 1 秒ごとに REWORK: を送るので、食い違っても揃う)。
+    if (target.startsWith("ACT:REWORK:START")) {
+      reworking = true;
+      setMessage(MSG_WARN, "手直しを始めました（中身は記録しません）",
+                 "測ると「手直し中」として残ります。終えたら「手直しを終えた」を押してください");
+      return;
+    }
+    if (target.startsWith("ACT:REWORK:DONE")) {
+      reworking = false;
+      setMessage(MSG_OK, "記録しました：手直しを終えました", "ノズルの確認（①）から始めてください");
       return;
     }
     // 版 16: 「合わせられない」のあとは操作の画面にいるので、次に何を選ぶかを言う。
@@ -973,6 +1008,9 @@ const int POWER_X = 280;
 // ①ノズルの確認・②最大流量の確認の画面(2026-12-01 人の指摘): 題名 2 行の高さと、右の列の上の流れの表示の高さ。
 const int GATE_TITLE_H = 100;
 const int GATE_STEPS_H = 240;
+// 手順外の手直しの途中の 1 画面目の上の帯の高さ(版 19)と、操作の画面の「手順外の手直しを始める」の高さ。
+const int REWORK_BAND_H = 70;
+const int REWORK_BUTTON_H = 100;
 
 // 下の帯(知らせ)を出すか。スペーサーの厚さのページは厚さが多くて窮屈なので出さず、その高さを厚さのボタンに使う
 // (2026-11-25、人の指示)。このページのボタン(タブ・厚さ)は PC に何も送らないので、知らせは次の差のページで見られる。
@@ -1013,13 +1051,19 @@ bool nozzleChecksDone() {
 }
 
 // 版 10: 1 画面目の代わりにノズルの確認の画面を出すか(学習モードで、両方を確かめるまで)。
+// 版 19: 手順外の手直しの途中は出さない(手直しの 1 画面目を出す)。
 bool nozzleGateShown() {
-  return panelMode == 'L' && screen == HOME && !nozzleChecksDone() && !serialMissingShown();
+  return panelMode == 'L' && screen == HOME && !nozzleChecksDone() && !serialMissingShown() && !reworking;
 }
 
 // 版 14: 1 画面目の代わりに最大流量の確認(②)を出すか(学習モードで、①が両方済み、②がまだのとき)。
 bool maxFlowGateShown() {
-  return panelMode == 'L' && screen == HOME && nozzleChecksDone() && !maxFlowChecked && !serialMissingShown();
+  return panelMode == 'L' && screen == HOME && nozzleChecksDone() && !maxFlowChecked && !serialMissingShown() && !reworking;
+}
+
+// 版 19: 手順外の手直しの途中の 1 画面目(上に帯、「バルブを動かす」の所に「手直しを終えた」、完了は押せない)。
+bool reworkHomeShown() {
+  return panelMode == 'L' && screen == HOME && reworking && !serialMissingShown();
 }
 
 // 版 14: 判定・最大流量の「確認した」で読む測定があるか(測っている、または直前の記録が止めた測定)。
@@ -1113,19 +1157,23 @@ void layoutButtons() {
     // 学習モードの 1 画面目(版 6): 上の段に発振器の 4 つ、下の段に横長の「バルブを動かす」。右の列は上が完了、下が取消。
     // 版 7: 下の段の右に「測定停止」(測っている間だけ押せる。止めて保存し、1 画面目のまま。2026-11-27 人の決定)。
     // 版 8: 発振器を PC の段と CR の段の 2 段にし、「バルブを動かす」「測定停止」は 3 段目。右の列は今までどおり上下に 2 つ。
-    int ch = (bottom - top - GAP * 2) / 3;
-    addPhaseButtons(GAP, top, leftW, ch);
+    // 版 19: 手順外の手直しの途中は、上に帯(drawReworkBand)を出して全体を下げ、「バルブを動かす」の所を「手直しを終えた」にする。
+    bool rework = reworkHomeShown();
+    const int homeTop = rework ? top + REWORK_BAND_H : top;
+    int ch = (bottom - homeTop - GAP * 2) / 3;
+    addPhaseButtons(GAP, homeTop, leftW, ch);
     // 版 13: 「バルブを動かす」と「測定停止」の間に「判定」(測っている間だけ押せる)。
     const int stopW = 240;
     const int judgeW = 240;
-    int y3 = top + (ch + GAP) * 2;
+    int y3 = homeTop + (ch + GAP) * 2;
     int valveW = leftW - stopW - judgeW - GAP * 2;
-    addButton(GAP, y3, valveW, ch, B_VALVE, "バルブを動かす", C_VALVE);
+    if (rework) addButton(GAP, y3, valveW, ch, B_REWORK_DONE, "手直しを終えた", C_REWORK);
+    else addButton(GAP, y3, valveW, ch, B_VALVE, "バルブを動かす", C_VALVE);
     addButton(GAP + valveW + GAP, y3, judgeW, ch, B_JUDGE, "判定", C_DONE);
     addButton(GAP + leftW - stopW, y3, stopW, ch, B_STOP, "測定停止", C_YES);
-    int rh = (bottom - top - GAP) / 2;
-    addButton(rightX, top, rightW, rh, B_DONE, "完了", C_DONE);
-    addButton(rightX, top + rh + GAP, rightW, rh, B_UNDO, "取消", C_UNDO);
+    int rh = (bottom - homeTop - GAP) / 2;
+    addButton(rightX, homeTop, rightW, rh, B_DONE, "完了", C_DONE);
+    addButton(rightX, homeTop + rh + GAP, rightW, rh, B_UNDO, "取消", C_UNDO);
     return;
   }
 
@@ -1140,9 +1188,11 @@ void layoutButtons() {
 
   if (screen == OPS) {
     // 操作の画面(版 6): 左の 3×2 は版 5 までの 1 画面目と同じ並び。右の列は上が戻る、下が「測定中に動かした」の印。
+    // 版 19: 3×2 の下に横長の「手順外の手直しを始める」(3×2 は少し低くした)。
     int cw = (leftW - GAP * 2) / 3;
-    int ch = (bottom - contentTop - GAP) / 2;
+    int ch = (bottom - contentTop - REWORK_BUTTON_H - GAP * 2) / 2;
     int y2 = contentTop + ch + GAP;
+    addButton(GAP, y2 + ch + GAP, leftW, REWORK_BUTTON_H, B_REWORK_START, "手順外の手直しを始める", C_REWORK);
     addButton(GAP, contentTop, cw, ch, B_MAG, "着磁", C_OP);
     addButton(GAP, y2, cw, ch, B_DEMAG, "減磁", C_OP);
     addButton(GAP + cw + GAP, contentTop, cw, ch, B_NOZ_P, "ノズル\nP 側", C_OP);
@@ -1252,6 +1302,8 @@ bool buttonEnabled(const Button& b) {
   // 判定(版 13)・最大流量の「確認した」(版 14)は、測っている間か、直前の記録が止めた測定のときだけ
   // (前の測定を、そのあとの操作のあとに読まないため。版 13 は測っている間だけだった)。
   if ((b.id == B_JUDGE || b.id == B_FLOW_DONE) && !measurementReadable()) return false;
+  // 版 19: 手順外の手直しの途中は完了を押せない(PC も断る。「手直しを終えた」が先)。
+  if (b.id == B_DONE && reworking) return false;
   return currentPath != PATH_NONE && pathAlive(currentPath) && pendingLine.length() == 0 && !pcBusy;
 }
 
@@ -1413,6 +1465,22 @@ void drawTitle(const String& text) {
 
 // ①ノズルの確認・②最大流量の確認の題名(2026-12-01 人の指摘「なぜこの画面に来たか分からない」)。
 // 1 行目はなぜここにいるか、2 行目は何のためか(小さめ・灰色)。
+// 手順外の手直しの途中の帯(版 19)。1 画面目のボタンの上に、茶色の帯で「手直し中（手順外）」と終え方を出す。
+void drawReworkBand() {
+  const int W = M5.Display.width();
+  const int y = HEADER_H + GAP;
+  const int h = REWORK_BAND_H - GAP;
+  M5.Display.fillRoundRect(GAP, y, W - GAP * 2, h, 12, C_REWORK);
+  M5.Display.setTextColor(C_TEXT);
+  M5.Display.setTextDatum(middle_left);
+  M5.Display.setFont(&fonts::lgfxJapanGothicP_32);
+  M5.Display.setTextSize(1.0f);
+  M5.Display.drawString("手直し中（手順外）", GAP * 2, y + h / 2);
+  M5.Display.setTextDatum(middle_right);
+  M5.Display.setFont(&fonts::lgfxJapanGothicP_28);
+  M5.Display.drawString("中身は記録しません。終えたら「手直しを終えた」", W - GAP * 2, y + h / 2);
+}
+
 void drawGateTitle(const String& first, const String& second) {
   const int leftW = M5.Display.width() - GAP - 300 - GAP - GAP;
   M5.Display.setTextDatum(middle_left);
@@ -1551,6 +1619,9 @@ void drawScreen() {
     dirty = false;
     return;
   }
+
+  // 版 19: 手順外の手直しの途中の 1 画面目は、上に帯を出す(ボタンは layoutButtons がその下に並べる)。
+  if (reworkHomeShown()) drawReworkBand();
 
   // 「測定中に動かした」の印が入っていれば、操作を選ぶページの題名に出す(版 5)。
   String moved = movedMark ? "（測定中に動かした）" : "";
@@ -1711,6 +1782,10 @@ void activate(const Button& b) {
     // 減磁(ちょんちょん)の行を書く(①は最初から)。操作の画面へ(次の操作を選ぶ)。
     case B_TAP_FAILED: sendOperation("ACT:DEMAG:TAP:FAIL", OPS); break;
     case B_MAG:  sendOperation("ACT:MAG", HOME); break;
+    // 手順外の手直しを始める・終えた(版 19)。PC は測っていれば止めて保存し、指令信号も止める。どちらも 1 画面目へ
+    // (始めたら手直し中の 1 画面目、終えたらノズルの確認の画面)。
+    case B_REWORK_START: sendOperation("ACT:REWORK:START", HOME); break;
+    case B_REWORK_DONE:  sendOperation("ACT:REWORK:DONE", HOME); break;
     // 測定中に動かした印の切り替え(版 5。版 6 で操作の画面へ移した)。
     // 版 7: 入れたあとに何をするかを下の帯に出す(2026-11-27 人の指摘「そのあと何をするのか分かりづらい」)。
     case B_MOVED:
@@ -1839,6 +1914,8 @@ void setupColors() {
   C_VALVE = d.color565(0x4B, 0x5A, 0x73);
   // スペーサーの外した厚さのページの色(2026-12-02)。前回の厚さの印(C_SELECTED の明るい黄色)と見分けられる暗さにする。
   C_PICK_OUT = d.color565(0x9A, 0x63, 0x00);
+  // 手順外の手直し(版 19)。ほかの操作の青と分ける茶色。手直し中の帯も同じ色。
+  C_REWORK = d.color565(0x8A, 0x4B, 0x2A);
 }
 
 // 無線用チップ ESP32-C6 の電源を切って入れ直す(WIFI_CHIP_POWER_* の説明)。WiFi を始める前に 1 回だけ呼ぶ。

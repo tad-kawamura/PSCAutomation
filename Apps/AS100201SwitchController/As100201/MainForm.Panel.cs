@@ -102,6 +102,8 @@ internal sealed partial class MainForm : Form
         _panel.TrySend(_learning.NozzleCheckLine());
         // 最大流量の確認が済んだか(版 14)。同じ時に送る。
         _panel.TrySend(_learning.MaxFlowCheckLine());
+        // 手順外の手直しの途中か(版 19)。同じ時に送る。
+        _panel.TrySend(_learning.ReworkLine());
     }
 
     // 接続確認(版 6 からは Arduino を探さないので、ほかの確認と重ならない)。失敗理由を返す。
@@ -283,9 +285,10 @@ internal sealed partial class MainForm : Form
                 break;
             case As100201PanelCommandKind.Valve:
                 // 番号が入っていない間は断る(Tab5 は 1 画面目に戻り、理由を出す。2026-11-27 人の指摘)。
+                // 版 19: 手順外の手直しの途中も断る。
                 if (IsLearningMode && _learning?.ValveRefusal(_measurementStarted) is string valveRefusal)
                 {
-                    AppendLog($"{command.DisplayName}：シリアル番号が入っていないため受け付けません（PC の画面で入れてください）。");
+                    AppendLog($"{command.DisplayName}：受け付けません（{valveRefusal}）。");
                     _panel.TrySend(As100201PanelProtocol.Nak(valveRefusal));
                     break;
                 }

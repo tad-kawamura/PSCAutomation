@@ -118,6 +118,7 @@ internal sealed class As100201VirtualPanelLink : IAs100201SerialLink
         foreach (string side in new[] { "P", "R" })
             foreach (string direction in new[] { "UP", "DOWN" })
                 lines.Add($"ACT:SPACER:{side}:{direction}:{As100201SpacerCatalog.DefaultThickness}:{As100201SpacerCatalog.DefaultThickness}");
+        lines.AddRange(["ACT:REWORK:START", "ACT:REWORK:DONE"]);   // 版 19(手順外の手直し)
         lines.Add("DONE");
         lines.Add("UNDO");
         lines.Add("STOP");

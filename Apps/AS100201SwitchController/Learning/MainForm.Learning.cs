@@ -290,12 +290,17 @@ internal sealed partial class MainForm : Form
                 { NozzleStep: As100201NozzleStep.Checked } => As100201LearningSession.StopByChecked,
                 { NozzleStep: As100201NozzleStep.Failed } => As100201LearningSession.StopByFailed,   // 版 16
                 { Kind: As100201PanelCommandKind.NozzleCancel } => As100201LearningSession.StopByNozzleBack,
+                { IsReworkStart: true } => As100201LearningSession.StopByReworkStart,   // 版 19
+                { IsReworkDone: true } => As100201LearningSession.StopByReworkDone,
                 _ => As100201LearningSession.StopByPanel
             };
             StopForPanel(command, trigger);
             string? aligningBefore = _learning.AligningGotoLine;
             string reply = _learning.HandleCommand(command);
             _panel.TrySend(reply);
+            // 版 19: 手直しを始める・終えたは、指令信号も止める(「バルブを動かす」と同じ。手直しの間・ノズルの確認の前に出し続けない)。
+            if (command.Operation == As100201Operation.Rework && reply.StartsWith("ACK:", StringComparison.Ordinal))
+                StopWaveformOutput(command.DisplayName);
             // 「合わせた」を取り消したら、パネルを合わせている画面へ戻す(版 6。版 11 でちょんちょんの画面も)。
             if (command.Kind == As100201PanelCommandKind.Undo && aligningBefore is null &&
                 _learning.AligningGotoLine is string gotoLine)

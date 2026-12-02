@@ -33,6 +33,9 @@ internal sealed class As100201LearningSession
     // 版 14(2026-12-01、人の要望と決定): ノズルの確認(①)のあとに最大流量の確認(②)。「確認した」の行を覚える。
     // ①と同じく、着磁・減磁・スペーサーを記録したとき・番号を決めたとき・完了で消す。取り消したのがその行なら済んでいないに戻す。
     private As100201UndoTarget? _maxFlowChecked;
+    // 版 19(2026-12-02、人の相談と選択): 手順外の手直しの「始め」の行。手直し中だけ入る(「終え」で消す)。
+    // 番号を「続き」で入れ直したときは、台帳でその番号の最後の手直しの行が「始め」なら、その行から手直し中を続ける。
+    private As100201UndoTarget? _reworkStart;
 
     private sealed record PendingWrite(string Description, Action Write);
 
@@ -58,6 +61,16 @@ internal sealed class As100201LearningSession
     public const string StopByPause = "一時停止";
     // 最大流量の確認の「確認した」(版 14)。
     public const string StopByMaxFlowChecked = "確認した";
+    // 手順外の手直しを始める・終えた(版 19)。
+    public const string StopByReworkStart = "手直しを始める";
+    public const string StopByReworkDone = "手直しを終えた";
+    // 手直し中の測定の行の備考(版 19。学習側はこの行を使わない)。
+    public const string ReworkingNote = "手直し中";
+    // 手直し中に断るときの返事(版 19。Tab5 の下の帯に出る)。
+    public const string NakReworkingDone = "手直し中です（「手直しを終えた」を押してから完了してください）";
+    public const string NakReworkingOperation = "手直し中です（手直しの中身は記録しません。「手直しを終えた」を押してから操作を記録してください）";
+    public const string NakReworkingAlready = "手直し中です（もう始めています）";
+    public const string NakReworkNotStarted = "手直しを始めていません";
     public const string NakNotMeasuring = "測っていません（PC / CR を押して測ってから判定してください）";
     // 番号が空の間にパネルの操作・完了・取消が届いたときの返事(Tab5 の下の帯に出る)。
     // Tab5 は「（」の前を大きく、括弧の中を下の行に出す(版 7、2026-11-27 人の指摘: 押したボタンより、番号が無いから操作できないと伝える)。
@@ -115,12 +128,17 @@ internal sealed class As100201LearningSession
     public bool MaxFlowChecked => SerialNumber is not null && _maxFlowChecked is not null;
     // Tab5 へ知らせる行(MAXFLOWCHECK:)。
     public string MaxFlowCheckLine() => As100201PanelProtocol.MaxFlowCheck(MaxFlowChecked);
+    // 今の番号が手順外の手直しの途中か(版 19)。番号が無いときは false。
+    public bool Reworking => SerialNumber is not null && _reworkStart is not null;
+    // Tab5 へ知らせる行(REWORK:)。
+    public string ReworkLine() => As100201PanelProtocol.Rework(Reworking);
 
     public string StateText => Blocked
         ? $"保存できず停止中：{BlockReason}"
         : SerialNumber is null
             ? "シリアル番号を入れてください（入れるまで測定・操作を受け付けません）"
-            : $"記録中：{SerialNumber}　この個体の測定 {MeasurementCount} 回・操作 {OperationCount} 回" + (Completed ? "（完了済み）" : "");
+            : $"記録中：{SerialNumber}　この個体の測定 {MeasurementCount} 回・操作 {OperationCount} 回" + (Completed ? "（完了済み）" : "") +
+              (Reworking ? "　手直し中（手順外。測定は学習に使いません）" : "");
 
     // 番号が無いときの xdt の置き場(番号を入れずに LOGGER が止まったときなど。ふだんは使わない。AI の仮決め)。
     public const string NoSerialFolderName = "番号なし";
@@ -158,7 +176,11 @@ internal sealed class As100201LearningSession
 
     // 台帳にある、ある番号の今までの記録(続きとして数え直すため)。
     public sealed record SerialHistory(string SerialNumber, int MeasurementCount, int OperationCount, bool Completed,
-        bool LastIsMeasurement, DateTime LastTime);
+        bool LastIsMeasurement, DateTime LastTime)
+    {
+        // 手順外の手直しの途中で終わっていれば、その「始め」の行(版 19)。手直し中でなければ null。
+        public As100201LedgerRow? ReworkStartRow { get; init; }
+    }
 
     // 台帳からその番号の記録を探す。無ければ null。台帳を読めなければ例外(呼び出し側で知らせる)。
     public SerialHistory? FindSerial(string serial) => BuildHistory(_ledger.ReadRows(), serial);
@@ -166,7 +188,8 @@ internal sealed class As100201LearningSession
     // 台帳の行から、その番号の測定・操作の回数と完了かどうかを数える。取消は直前の操作を消す(押した・番号の行は数えない)。
     public static SerialHistory? BuildHistory(IEnumerable<As100201LedgerRow> rows, string serial)
     {
-        var events = new List<As100201LedgerEventKind>();
+        // 版 19: 取り消されずに残った操作の行も持つ(最後の手順外の手直しの行が「始め」なら手直し中)。
+        var events = new List<(As100201LedgerEventKind Kind, As100201LedgerRow Row)>();
         int measurements = 0, operations = 0;
         bool completed = false, found = false;
         DateTime last = default;
@@ -179,22 +202,22 @@ internal sealed class As100201LearningSession
             {
                 case As100201LedgerEventKind.Measurement:
                     measurements++;
-                    events.Add(row.Kind);
+                    events.Add((row.Kind, row));
                     break;
                 case As100201LedgerEventKind.Operation:
                     operations++;
                     completed = false;
-                    events.Add(row.Kind);
+                    events.Add((row.Kind, row));
                     break;
                 case As100201LedgerEventKind.Done:
                     completed = true;
-                    events.Add(row.Kind);
+                    events.Add((row.Kind, row));
                     break;
                 case As100201LedgerEventKind.Undo:
                     // 「ファイル」列があるのは測定の取消(版 5)、無いのは操作の取消。
                     bool measurementUndo = row.File.Length > 0;
                     var undone = measurementUndo ? As100201LedgerEventKind.Measurement : As100201LedgerEventKind.Operation;
-                    int index = events.LastIndexOf(undone);
+                    int index = events.FindLastIndex(e => e.Kind == undone);
                     if (index >= 0)
                     {
                         events.RemoveAt(index);
@@ -205,8 +228,13 @@ internal sealed class As100201LearningSession
             }
         }
         if (!found) return null;
+        var lastRework = events.LastOrDefault(e => e.Kind == As100201LedgerEventKind.Operation &&
+            e.Row.Operation == As100201PanelCommand.ReworkText).Row;
         return new SerialHistory(serial, measurements, operations, completed,
-            events.Count > 0 && events[^1] == As100201LedgerEventKind.Measurement, last);
+            events.Count > 0 && events[^1].Kind == As100201LedgerEventKind.Measurement, last)
+        {
+            ReworkStartRow = lastRework?.Degree == As100201PanelCommand.ReworkStartDegree ? lastRework : null
+        };
     }
 
     // 台帳を読めるか・列の形が合うかを確かめる(起動時)。読めなければ止めて理由を出す(「再試行」で確かめ直す)。
@@ -256,7 +284,13 @@ internal sealed class As100201LearningSession
         _nozzleStart = null;
         _nozzleCheckedP = _nozzleCheckedR = null;   // 版 10: 番号を決めたら(続きでも)ノズルの確認から
         _maxFlowChecked = null;                     // 版 14: 最大流量の確認も
-        if (previousUnfinished) Log?.Invoke($"{previous} は完了せずに次の番号へ切り替えました。");
+        bool previousReworking = previous is not null && previous != serial && _reworkStart is not null;
+        // 版 19: 手直しの途中で終わっていた番号の続きなら、手直し中から続ける(取り消せる記録にはしない)。
+        _reworkStart = history?.ReworkStartRow is As100201LedgerRow reworkRow
+            ? new As100201UndoTarget(reworkRow, MeasurementBefore: false, IsMeasurement: false)
+            : null;
+        if (previousUnfinished) Log?.Invoke($"{previous} は完了せずに次の番号へ切り替えました。" + (previousReworking ? "（手直し中のまま）" : ""));
+        if (_reworkStart is not null) Log?.Invoke($"{serial} は手順外の手直しの途中です（台帳の最後の手直しの行が「始め」）。手直し中として続けます。");
         Log?.Invoke(history is null
             ? $"シリアル番号 {serial} を記録します（新規）。"
             : $"シリアル番号 {serial} の続きを記録します（{(history.Completed ? "完了済み" : "未完了")}、これまでの測定 {history.MeasurementCount} 回・操作 {history.OperationCount} 回）。");
@@ -351,7 +385,8 @@ internal sealed class As100201LearningSession
             Phase = phase,
             StopTrigger = trigger,
             File = LedgerFileText(path),
-            Note = side.Length == 0 ? "位相の出し直しなし" : ""
+            // 版 19: 手順外の手直しの途中の測定には「手直し中」(学習側はこの行を使わない)。
+            Note = string.Join("、", new[] { side.Length == 0 ? "位相の出し直しなし" : "", Reworking ? ReworkingNote : "" }.Where(s => s.Length > 0))
         };
         // 版 5(2026-11-26): 直前の測定も取消で「使わない」にできる。
         _undoable = new As100201UndoTarget(row, measurementBefore, IsMeasurement: true);
@@ -404,6 +439,7 @@ internal sealed class As100201LearningSession
         };
         string? refusal = SerialNumber is null ? As100201PanelProtocol.Nak(NakNoSerial)
             : Blocked ? As100201PanelProtocol.Nak("保存できるまで記録を止めています。再試行してください")
+            : Reworking ? As100201PanelProtocol.Nak(NakReworkingOperation)   // 版 19(Tab5 は手直し中に②を出さない)
             : null;
         if (refusal is not null) return refusal;
         string reply = RecordOperation(command, note, LedgerFileText(xdtPath));
@@ -432,7 +468,10 @@ internal sealed class As100201LearningSession
     // 発振器・バルブを動かす・測り直す・測定停止(版 6)は台帳に書かない(測定の行と押した行は呼び出し側の MainForm が書く)。
     // 「バルブを動かす」を断る理由(2026-11-27 人の指摘)。番号が入っていない間は操作を記録できないので、操作の画面へ進ませない。
     // 測っている間は、止めて保存するのを優先して受け付ける(断ると測定が止まらない)。断らないときは null。
-    public string? ValveRefusal(bool measuring) => !measuring && SerialNumber is null ? NakNoSerial : null;
+    // 版 19: 手順外の手直しの途中も断る(手直しの中身は記録しないため。Tab5 は手直し中に「バルブを動かす」を出さない)。
+    public string? ValveRefusal(bool measuring) => !measuring && SerialNumber is null ? NakNoSerial
+        : Reworking ? NakReworkingOperation
+        : null;
 
     // 取消の確認に出す行(LAST:)。番号が入っていない間は、取消そのものを断る理由(LAST:X:)を出す(2026-11-27 人の指摘)。
     public string LastLine() => !Blocked && SerialNumber is null
@@ -454,12 +493,32 @@ internal sealed class As100201LearningSession
             Log?.Invoke($"{command.DisplayName} を受信しましたが、シリアル番号が入っていないため記録しません（PC の画面で入れてください）。");
             return As100201PanelProtocol.Nak(NakNoSerial);
         }
+        if (ReworkRefusal(command) is string reworkRefusal)
+        {
+            Log?.Invoke($"{command.DisplayName}：{reworkRefusal}");
+            return As100201PanelProtocol.Nak(reworkRefusal);
+        }
         return command.Kind switch
         {
             As100201PanelCommandKind.Operation => RecordOperation(command),
             As100201PanelCommandKind.Done => RecordDone(command),
             As100201PanelCommandKind.NozzleCancel => RecordNozzleCancel(command),
             _ => RecordUndo(command)
+        };
+    }
+
+    // 手順外の手直し(版 19)で断る理由。手直し中は完了とほかの操作を断り(取消・戻るは受け付ける)、
+    // 始めていないのに「終えた」、始めているのに「始める」も断る。断らないときは null。
+    private string? ReworkRefusal(As100201PanelCommand command)
+    {
+        if (command.IsReworkStart) return Reworking ? NakReworkingAlready : null;
+        if (command.IsReworkDone) return Reworking ? null : NakReworkNotStarted;
+        if (!Reworking) return null;
+        return command.Kind switch
+        {
+            As100201PanelCommandKind.Done => NakReworkingDone,
+            As100201PanelCommandKind.Operation => NakReworkingOperation,
+            _ => null
         };
     }
 
@@ -556,14 +615,29 @@ internal sealed class As100201LearningSession
         // 2026-12-01 午後(人の要望。SN207 の調整中。やり取りは変えないので版 12 のまま): 着磁・スペーサーも同じく、記録した時点でノズルの確認を最初からにする。
         if (ResetsNozzleChecks(command.Operation) && command.NozzleStep != As100201NozzleStep.Start)
             ResetNozzleChecksForDemag(command.OperationText);
+        // 版 19: 手順外の手直し。始めたら手直し中にし、終えたら解く(取り消すと手直し中に戻す)。
+        // ノズルの確認(①②)は、上で始め・終えのどちらでも最初からにしている(取り消せば前に戻る)。
+        if (command.IsReworkStart)
+        {
+            _reworkStart = _undoable;
+            Log?.Invoke($"{SerialNumber} の手順外の手直しを始めました。終えるまでの測定は備考に「{ReworkingNote}」と書きます（学習に使いません）。");
+        }
+        else if (command.IsReworkDone)
+        {
+            _undoable = _undoable! with { ReopensRework = _reworkStart };
+            _reworkStart = null;
+            Log?.Invoke($"{SerialNumber} の手順外の手直しを終えました。ノズルの確認（①）から始めてください。");
+        }
         return As100201PanelProtocol.Ack(command);
     }
 
     private static bool AligningTapRow(As100201UndoTarget target) => target.Row.Operation == "減磁";
 
     // ノズルの確認を最初からにする操作(版 11 は減磁だけ、2026-12-01 午後から着磁・スペーサーも)。ノズルの操作そのものは除く。
+    // 版 19: 手順外の手直しも(始め・終えとも)。
     private static bool ResetsNozzleChecks(As100201Operation? operation) => operation is
-        As100201Operation.Demagnetize or As100201Operation.Magnetize or As100201Operation.SpacerP or As100201Operation.SpacerR;
+        As100201Operation.Demagnetize or As100201Operation.Magnetize or As100201Operation.SpacerP or As100201Operation.SpacerR or
+        As100201Operation.Rework;
 
     // 減磁・着磁・スペーサーを記録した(版 11・13)。ノズルの確認を最初からにし、取り消したときに戻せるよう前の確認をその行に覚える。
     private void ResetNozzleChecksForDemag(string operationText)
@@ -665,6 +739,17 @@ internal sealed class As100201LearningSession
             _measuredSinceNozzleStart = true;
         }
         else if (ReferenceEquals(target, _nozzleStart)) _nozzleStart = null;
+        // 版 19: 「終え」を取り消したら手直し中に戻し、「始め」を取り消したら手直し中を解く。
+        if (target.ReopensRework is not null)
+        {
+            _reworkStart = target.ReopensRework;
+            Log?.Invoke("手直しを終えたのを取り消したので、手直し中に戻しました。");
+        }
+        else if (ReferenceEquals(target, _reworkStart))
+        {
+            _reworkStart = null;
+            Log?.Invoke("手直しを始めたのを取り消したので、手直し中を解きました。");
+        }
         Log?.Invoke(target.IsMeasurement
             ? $"取消を記録：測定 {target.Description}（{target.Row.File}）を使わないにしました"
             : $"取消を記録：{target.Description} を無効にしました");
@@ -787,6 +872,8 @@ internal sealed record As100201UndoTarget(As100201LedgerRow Row, bool Measuremen
     public (As100201UndoTarget? P, As100201UndoTarget? R)? NozzleChecksBefore { get; init; }
     // 同じく、記録する前の最大流量の確認(「確認した」の行。版 14)。NozzleChecksBefore があるときだけ使う。
     public As100201UndoTarget? MaxFlowCheckBefore { get; init; }
+    // 取り消すと、手順外の手直しの途中に戻る(「終え」の行のとき、その「始め」。版 19)。
+    public As100201UndoTarget? ReopensRework { get; init; }
 
     // パネルの確認とログに出す説明。測定は「10:15:03 PC（2回押し）」、操作は「10:15:03 ノズル P（近づける）」。
     public string Description

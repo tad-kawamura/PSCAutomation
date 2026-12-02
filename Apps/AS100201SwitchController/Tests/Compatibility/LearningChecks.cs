@@ -45,9 +45,9 @@ internal static class LearningChecks
         link.LineSent += sent.Add;
 
         // 並べる行は全部パネルの行として読め、重複がない(版 11: 発振器 6・バルブを動かす・着磁 1・減磁 4(しっかり・ちょんちょん 3)・ノズル 8・測り直す・
-        // スペーサー 4・完了・取消・測定停止・判定(版 13)・最大流量の確認(版 14)・一時停止(版 18))。
+        // スペーサー 4・完了・取消・測定停止・判定(版 13)・最大流量の確認(版 14)・一時停止(版 18)・手順外の手直し 2(版 19))。
         var lines = As100201VirtualPanelLink.AllCommands.Select(c => c.Line).ToList();
-        Check(lines.Count == 36 && lines.Distinct().Count() == 36 && lines.Contains("PAUSE") && lines.Contains("ACT:NOZZLE:P:FAIL") && lines.Contains("ACT:DEMAG:TAP:FAIL") && lines.Contains("JUDGE") && lines.Contains("ACT:MAXFLOW:DONE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:0.450") &&
+        Check(lines.Count == 38 && lines.Distinct().Count() == 38 && lines.Contains("PAUSE") && lines.Contains("ACT:REWORK:START") && lines.Contains("ACT:REWORK:DONE") && lines.Contains("ACT:NOZZLE:P:FAIL") && lines.Contains("ACT:DEMAG:TAP:FAIL") && lines.Contains("JUDGE") && lines.Contains("ACT:MAXFLOW:DONE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:0.450") &&
             lines[0] == "PHASE:PC1" && lines.Contains("VALVE") && lines.Contains("REMEASURE") &&
             lines[^6] == "DONE" && lines[^5] == "UNDO" && lines[^4] == "STOP" && lines[^3] == "JUDGE" && lines[^2] == "ACT:MAXFLOW:DONE" && lines[^1] == "PAUSE", "virtual panel command list");
         Check(!link.Press("ACT:MAG") && received.Count == 0, "pressed before connection");
@@ -211,7 +211,9 @@ internal static class LearningChecks
         // 版 16(2026-12-02、ノズルの「合わせられない」)。版 15 までのスケッチは書き込み直しを求める。
         // 版 17(2026-12-02、ちょんちょんの「合わせられない」)。版 16 までのスケッチは書き込み直しを求める。
         // 版 18(2026-12-02、上の帯の一時停止 PAUSE)。版 17 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:18") is null, "panel version 18 rejected");
+        // 版 19(2026-12-02、手順外の手直し ACT:REWORK と REWORK:)。版 18 までのスケッチは書き込み直しを求める。
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:19") is null, "panel version 19 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:18")?.Contains("版 18") == true, "panel version 18 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:17")?.Contains("版 17") == true, "panel version 17 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:16")?.Contains("版 16") == true, "panel version 16 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:15")?.Contains("版 15") == true, "panel version 15 accepted");
@@ -472,7 +474,7 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE", out var c) && c.Kind == As100201PanelCommandKind.MaxFlowCheck &&
             c.Operation == As100201Operation.MaxFlow && c.DisplayName == "最大流量を確認した" &&
             !As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE:MOVED", out _) && !As100201PanelCommand.TryParse("ACT:MAXFLOW:START", out _), "MAXFLOW line");
-        Check(As100201PanelProtocol.PanelVersion == 18 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 18");
+        Check(As100201PanelProtocol.PanelVersion == 19 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 19");
 
         // 高い・合う・低い: 判定と同じ模擬の波形(PC +30 mA で 3.90、CR -30 mA で 5.13〜5.14 L/min)。
         var current = new List<double>();
@@ -916,6 +918,7 @@ internal static class LearningChecks
             "done while tapping: " + ledger.Rows[^1].Note);
         Pass("tap demag (v11): START / DONE / CANCEL rows (degree ちょんちょん), measurements inside the work, DONE and FULL reset the nozzle checks (undo restores, GOTO:DEMAG:TAP), MAG / spacer also reset (2026-12-01 pm), nozzle does not, done while tapping noted, FAIL (v17) resets like DONE and undo reopens");
         PauseChecks();
+        ReworkChecks();
     }
 
     // 版 18(2026-12-02、人の要望と選択): 一時停止。PAUSE は ACK だけで台帳に行を書かない。止めた測定の行の停止のきっかけは「一時停止」。
@@ -941,6 +944,102 @@ internal static class LearningChecks
         int nRows = nLedger.Rows.Count;
         Check(n.SerialNumber is null && n.HandleCommand(pause) == "ACK:PAUSE" && nLedger.Rows.Count == nRows, "pause accepted without serial");
         Pass("pause (v18): PAUSE is ACK only (no row, also without serial), the stopped measurement has trigger 一時停止, aligning and nozzle checks are kept");
+    }
+
+    // 版 19(2026-12-02、人の相談と選択。SN208): 手順外の手直しの区切り。始め・終えの操作の行だけを残し、間の測定に備考「手直し中」。
+    // 手直し中は完了・ほかの操作・バルブを動かす・最大流量の確認を断る。終えたらノズルの確認(①②)から。取消で前の状態に戻る。
+    // 番号を「続き」で入れ直したら、台帳から手直し中を続ける。
+    private static void ReworkChecks()
+    {
+        // 行の読み取り。
+        Check(As100201PanelCommand.TryParse("ACT:REWORK:START", out var c) && c.Kind == As100201PanelCommandKind.Operation &&
+            c.Operation == As100201Operation.Rework && c.IsReworkStart && !c.IsReworkDone && c.Degree == "始め" &&
+            c.DisplayName == "手順外の手直し（始め）", "REWORK START: " + c.DisplayName);
+        Check(As100201PanelCommand.TryParse("ACT:REWORK:DONE", out c) && c.IsReworkDone && c.DisplayName == "手順外の手直し（終え）", "REWORK DONE");
+        Check(As100201PanelCommand.TryParse("ACT:REWORK:START:MOVED", out c) && c.Moved && c.IsReworkStart, "REWORK START MOVED");
+        foreach (string bad in new[] { "ACT:REWORK", "ACT:REWORK:STOP", "ACT:REWORK:START:X", "ACT:REWORK:CANCEL" })
+            Check(!As100201PanelCommand.TryParse(bad, out _), "accepted bad rework line: " + bad);
+        Check(As100201PanelProtocol.Rework(true) == "REWORK:1" && As100201PanelProtocol.Rework(false) == "REWORK:0", "REWORK line");
+
+        var (s, ledger, _, _, _) = NewSession(new DateTime(2026, 12, 2, 13, 0, 0), []);
+        var start = As100201PanelCommand.Parse("ACT:REWORK:START");
+        var finish = As100201PanelCommand.Parse("ACT:REWORK:DONE");
+        var undo = As100201PanelCommand.Parse("UNDO");
+        Check(!s.Reworking && s.ReworkLine() == "REWORK:0", "not reworking at start");
+        // 始めていないのに終えたは断る。
+        int rows = ledger.Rows.Count;
+        Check(s.HandleCommand(finish) == "NAK:" + As100201LearningSession.NakReworkNotStarted && ledger.Rows.Count == rows, "done without start refused");
+        // ①を済ませ、ちょんちょんで合わせられない → 手直しを始める(台帳で原因と結果として並ぶ)。
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK"));
+        s.MeasurementStopped("PC", "PC", "350", As100201LearningSession.StopByValve);
+        s.MeasurementCompleted("PC", "PC", "350");
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:START"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:FAIL"));
+        CheckBoth(s);
+        Check(s.HandleCommand(start) == "ACK:ACT:REWORK:START" &&
+            ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Operation, Operation: "手順外の手直し", Degree: "始め" } &&
+            ledger.Rows[^2].Note.StartsWith("合わせられない") &&
+            s.Reworking && s.ReworkLine() == "REWORK:1" && s.NozzleCheckLine() == "NOZZLECHECK:0:0" && s.StateText.Contains("手直し中"),
+            "rework start: " + ledger.Rows[^1].Note);
+        Check(s.HandleCommand(start) == "NAK:" + As100201LearningSession.NakReworkingAlready, "start twice refused");
+        // 手直し中の測定は備考「手直し中」。
+        s.MeasurementStopped("CR", "CR", "140", As100201LearningSession.StopByPanelStop);
+        s.MeasurementCompleted("CR", "CR", "140");
+        Check(ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Measurement, Note: "手直し中" }, "measurement while reworking: " + ledger.Rows[^1].Note);
+        s.MeasurementStopped("", "", "", As100201LearningSession.StopByPcButton);
+        s.MeasurementCompleted("", "", "");
+        Check(ledger.Rows[^1].Note == "位相の出し直しなし、手直し中", "measurement without phase while reworking: " + ledger.Rows[^1].Note);
+        // 手直し中は完了・ほかの操作・バルブを動かす・最大流量の確認を断る(行は増えない)。取消は受け付ける。
+        rows = ledger.Rows.Count;
+        Check(s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "NAK:" + As100201LearningSession.NakReworkingDone &&
+            s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:R:DOWN:0.540:0.550")) == "NAK:" + As100201LearningSession.NakReworkingOperation &&
+            s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:START")) == "NAK:" + As100201LearningSession.NakReworkingOperation &&
+            s.ValveRefusal(false) == As100201LearningSession.NakReworkingOperation && s.ValveRefusal(true) == As100201LearningSession.NakReworkingOperation &&
+            s.RecordMaxFlowCheck(@"C:\fake\SN001\x.xdt", "x") == "NAK:" + As100201LearningSession.NakReworkingOperation &&
+            ledger.Rows.Count == rows && s.Reworking, "refused while reworking");
+        // 測定の取消は今までどおり(手直し中のまま)。
+        Check(s.HandleCommand(undo) == "ACK:UNDO" && ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Undo } && s.Reworking, "undo measurement while reworking");
+        // 終えた: 手直し中を解き、①②は最初から。
+        Check(s.HandleCommand(finish) == "ACK:ACT:REWORK:DONE" && ledger.Rows[^1] is { Operation: "手順外の手直し", Degree: "終え" } &&
+            !s.Reworking && s.ReworkLine() == "REWORK:0" && s.NozzleCheckLine() == "NOZZLECHECK:0:0" && !s.MaxFlowChecked, "rework done");
+        s.MeasurementStopped("PC", "PC", "350", As100201LearningSession.StopByPanelStop);
+        s.MeasurementCompleted("PC", "PC", "350");
+        Check(ledger.Rows[^1].Note == "", "measurement after rework has no mark: " + ledger.Rows[^1].Note);
+        // 始め・終えの取消は、別の流れで確かめる(上は測定を挟んだので取り消せない)。
+        var (u,uLedger, _, _, _) = NewSession(new DateTime(2026, 12, 2, 14, 0, 0), []);
+        u.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
+        u.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK"));
+        Check(u.NozzleChecksDone && u.HandleCommand(start) == "ACK:ACT:REWORK:START" && !u.NozzleChecksDone, "start resets checks");
+        // 「始め」を取り消すと、手直し中を解き、①は済んだに戻る。
+        Check(u.HandleCommand(undo) == "ACK:UNDO" && !u.Reworking && u.NozzleChecksDone &&
+            uLedger.Rows[^1] is { Kind: As100201LedgerEventKind.Undo, Operation: "手順外の手直し", Degree: "始め" }, "undo start");
+        u.HandleCommand(start);
+        Check(u.HandleCommand(finish) == "ACK:ACT:REWORK:DONE" && !u.Reworking, "done again");
+        // 「終え」を取り消すと、手直し中に戻る。
+        Check(u.HandleCommand(undo) == "ACK:UNDO" && u.Reworking && u.ReworkLine() == "REWORK:1" && !u.NozzleChecksDone, "undo done reopens rework");
+        // 合わせている途中に始めた: 合わせている状態は終える(備考に「の合わせた なし」)。
+        var (a, aLedger, _, _, _) = NewSession(new DateTime(2026, 12, 2, 15, 0, 0), []);
+        a.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:START"));
+        Check(a.HandleCommand(start) == "ACK:ACT:REWORK:START" && a.AligningNozzleSide is null && aLedger.Rows[^1].Note.Contains("ノズル P の合わせた なし"),
+            "start while aligning: " + aLedger.Rows[^1].Note);
+
+        // 番号の続き: 台帳の最後の手直しの行が「始め」なら手直し中から。取り消された「終え」も数えない。
+        var history = As100201LearningSession.BuildHistory(uLedger.Rows, "SN001");
+        Check(history?.ReworkStartRow is { Degree: "始め" }, "history keeps rework (done undone)");
+        Check(As100201LearningSession.BuildHistory(ledger.Rows, "SN001")?.ReworkStartRow is null, "history after rework done");
+        var (r, rLedger, _, rLogs, _) = NewSession(new DateTime(2026, 12, 2, 16, 0, 0), []);
+        rLedger.Rows.AddRange(uLedger.Rows);
+        Check(r.SelectSerial("SN001", r.FindSerial("SN001")) && r.Reworking && r.ReworkLine() == "REWORK:1" && r.UndoTarget is null &&
+            rLogs.Any(l => l.Contains("手直し中として続けます")), "serial continued while reworking");
+        Check(r.HandleCommand(finish) == "ACK:ACT:REWORK:DONE" && !r.Reworking, "done after continuing");
+        // 手直し中に別の番号へ切り替えたら、その番号は手直し中ではない。
+        Check(u.SelectSerial("SN002", null) && !u.Reworking, "switch serial while reworking");
+        Pass("rework (v19): ACT:REWORK:START / DONE (rows 手順外の手直し 始め / 終え), REWORK:, measurements in between noted 手直し中, " +
+            "done / other operations / valve / max flow refused while reworking, start and done reset the nozzle checks, undo restores (start: checks back, done: reworking again), " +
+            "start while aligning ends it, serial continuation resumes rework from the ledger");
+
+        static void CheckBoth(As100201LearningSession session) => Check(session.NozzleCheckLine() == "NOZZLECHECK:0:0", "checks reset by tap fail");
     }
 
     // 4. 書けないときの停止と再試行
@@ -1062,7 +1161,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:18";
+        public string HelloReply = "AS100201_PANEL_READY:19";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -1139,7 +1238,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:18";
+        link.HelloReply = "AS100201_PANEL_READY:19";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }
