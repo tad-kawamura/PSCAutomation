@@ -131,6 +131,9 @@
 //     ちょんちょんはしたので、ノズルの確認(①②)は「合わせた」と同じく最初からになる
 //   - 押すと操作の画面へ進み、次の操作を選ぶ。台帳で「合わせられない → 次の操作」が原因と結果として並ぶ(人の意図)
 //   - ちょんちょんの画面の下の段は「ちょんちょんで合わせた」「合わせられない」「測り直す」の 3 つ(同じ幅)
+//   - 2026-12-02 追記(やり取りは変えないので版 17 のまま。人の指摘「外す・入れるの文字が小さく気づきにくい」):
+//     スペーサーの厚さの 2 ページを見分けやすくした。厚さのボタン・札の色をページで変え(外した: 黄土色、入れた: 青)、
+//     右の列の上に大きな案内(drawSpacerPickGuide)を出す。「戻る」はその下に縮めた
 //
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
 //   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:17 を返す(この道が今の道になる)
@@ -189,8 +192,11 @@ const int SPACER_TABS = 3;
 // 2026-11-19 に 7 列を Tab5 で試したら数字が窮屈で読みにくかった(人)。5 列に戻し、厚さのページの題名をなくして
 // 空いた高さでボタンを高くした(人の決定)。
 const int SPACER_COLUMNS = 5;
-// ç 15: åãã®ãã¼ã¸ã®ã¿ãã®æ®µã®å·¦ã®ç«¯ã«åºãæ­(ãå¤ããããå¥ããã)ã®å¹ã
+// 版 15: 厚さのページのタブの段の左の端に出す札(「外した」「入れた」)の幅。
 const int SPACER_PICK_LABEL_W = 130;
+// 2026-12-02(人の指摘「外す・入れるの文字が小さく、今外したスペーサーを選ぶと気づきにくい」): 右の列の上に、
+// どちらのページかの大きな案内(drawSpacerPickGuide)を出す高さ。「戻る」はその下に縮める。
+const int SPACER_GUIDE_H = 380;
 
 // 版 15(2026-12-01、人の決定): 表示との差(μm)のページはやめた(ミクロン単位の差は簡易に測れない)。
 // 代わりに、外した厚さを同じ並びのページで選ぶ。
@@ -239,7 +245,7 @@ const bool FLIP_LANDSCAPE = false;
 // ---- 色 ----------------------------------------------------------------
 uint16_t C_BG, C_HEADER, C_TEXT, C_SUBTEXT, C_OP, C_DONE, C_UNDO, C_BACK, C_SELECTED, C_UNSELECTED,
     C_DISABLED, C_DISABLED_TEXT, C_PRESSED, C_YES, C_MSG_INFO, C_MSG_OK, C_MSG_WARN, C_MSG_ERROR, C_MSG_WARN_TEXT,
-    C_PC, C_CR, C_VALVE;
+    C_PC, C_CR, C_VALVE, C_PICK_OUT;
 
 // ---- 画面とボタン -------------------------------------------------------
 // 版 6: OPS(操作の画面)を足し、NOZZLE はノズルの立ち上がりを合わせる画面にした。
@@ -1130,7 +1136,12 @@ void layoutButtons() {
     return;
   }
 
-  addButton(rightX, top, rightW, bottom - top, B_BACK, "戻る", C_BACK);
+  if (screen == SPACER_PICK) {
+    // 厚さのページは、右の列の上に外した・入れたの案内(drawSpacerPickGuide)を出すので、「戻る」はその下だけ(2026-12-02)。
+    addButton(rightX, top + SPACER_GUIDE_H + GAP, rightW, bottom - top - SPACER_GUIDE_H - GAP, B_BACK, "戻る", C_BACK);
+  } else {
+    addButton(rightX, top, rightW, bottom - top, B_BACK, "戻る", C_BACK);
+  }
 
   if (screen == NOZZLE) {
     // ノズルの画面(版 6): 上に発振器(版 8 で PC の段と CR の段)、下の段に横長の「合わせた」と「測り直す」。取消は置かない。
@@ -1178,6 +1189,9 @@ void layoutButtons() {
     int tabW = (leftW - labelW - GAP * SPACER_TABS) / SPACER_TABS;
     for (int t = 0; t < SPACER_TABS; ++t)
       addButton(GAP + labelW + GAP + (tabW + GAP) * t, top, tabW, tabH, B_TAB, SPACER_TAB_LABELS[t], C_UNSELECTED, t == spacerTab, t);
+    // 2026-12-02(人の指摘): 2 ページが同じ見た目で、外した厚さを選んだあと入れた厚さのページに変わったと気づきにくい。
+    // 厚さのボタンの色をページで変える(外した: 黄土色、入れた: 青)。札・右の列の案内も同じ色。
+    uint16_t pickColor = spacerPickRemoved ? C_PICK_OUT : C_OP;
     int marked = spacerPickRemoved ? spacerIndex : removedIndex;
     int count = 0;
     for (int i = 0; i < SPACER_COUNT; ++i) if (spacerTabOf(i) == spacerTab) ++count;
@@ -1192,7 +1206,7 @@ void layoutButtons() {
       if (spacerTabOf(i) != spacerTab) continue;
       int col = n % SPACER_COLUMNS, row = n / SPACER_COLUMNS;
       addButton(GAP + (cellW + gridGap) * col, gridTop + (cellH + gridGap) * row, cellW, cellH,
-                B_THICK, SPACER_THICKNESSES[i], C_OP, i == marked, i);
+                B_THICK, SPACER_THICKNESSES[i], pickColor, i == marked, i);
       ++n;
     }
   } else if (screen == UNDO_CONFIRM) {
@@ -1206,7 +1220,7 @@ void layoutButtons() {
 // 押せるのは、PC の確認を受けていて、返事待ちでも PC の処理中でもないときだけ。戻る・いいえ・スペーサーの向き・タブ・厚さ・印は
 // 送らない(次のページへ進むだけ)のでいつでも押せる。ただしノズルの画面の「戻る」は合わせ始めを取り消す行を送る(版 6)。
 bool buttonEnabled(const Button& b) {
-  // ç 15: å¥ããåãã®ãã¿ã³ã¯è¨é²ãéãã®ã§ãå¤ããåãã®ãã¼ã¸ã®ã¨ãã ãéããªãå´ã
+  // 版 15: 厚さのボタンは、入れた厚さのページでは記録を送る。外した厚さのページでは次のページへ進むだけ(送らない)。
   bool sends = !(b.id == B_NO || b.id == B_UP || b.id == B_DOWN || b.id == B_TAB || (b.id == B_THICK && spacerPickRemoved) || b.id == B_MOVED ||
                  b.id == B_CLOSE || (b.id == B_BACK && !aligningScreen()));
   if (!sends) return true;
@@ -1604,13 +1618,49 @@ void sendSpacer() {
                 SPACER_THICKNESSES[spacerIndex] + ":" + SPACER_THICKNESSES[removedIndex], HOME);
 }
 
-// 厚さのページの札(版 15)。タブの段の左の端に「外した」「入れた」。外した厚さのページは黄色、入れた厚さのページは白。
+// 厚さのページの札(版 15)。タブの段の左の端に「外した」「入れた」。
+// 2026-12-02(人の指摘「文字が小さく、今外したスペーサーを選ぶと気づきにくい」): 札をページの色で塗り、右の列の上に大きな案内を出す。
 void drawSpacerPickLabel() {
-  M5.Display.setFont(&fonts::lgfxJapanGothicP_36);
-  M5.Display.setTextSize(1.0f);
-  M5.Display.setTextColor(spacerPickRemoved ? C_MSG_WARN_TEXT : C_TEXT);
+  const int top = HEADER_H + GAP;
+  uint16_t pickColor = spacerPickRemoved ? C_PICK_OUT : C_OP;
+  M5.Display.fillRoundRect(GAP, top, SPACER_PICK_LABEL_W, 80, 18, pickColor);
+  M5.Display.setTextColor(C_TEXT);
   M5.Display.setTextDatum(middle_center);
-  M5.Display.drawString(spacerPickRemoved ? "外した" : "入れた", GAP + SPACER_PICK_LABEL_W / 2, HEADER_H + GAP + 40);
+  drawFittedString(spacerPickRemoved ? "外した" : "入れた", &fonts::lgfxJapanGothicP_40, 1.0f,
+                   GAP + SPACER_PICK_LABEL_W / 2, top + 40, SPACER_PICK_LABEL_W - 12);
+  drawSpacerPickGuide();
+}
+
+// 右の列の上の案内(2026-12-02)。ページの色の太い枠に、どちらの厚さを選ぶのかを大きく出す。
+// 入れた厚さのページでは、いま選んだ外した厚さも出す(選び間違えに気づけるように)。押しても何も起きない(ボタンではない)。
+void drawSpacerPickGuide() {
+  const int w = 300;
+  const int x = M5.Display.width() - GAP - w;
+  const int y = HEADER_H + GAP;
+  const int h = SPACER_GUIDE_H;
+  const int cx = x + w / 2;
+  const int maxW = w - 40;
+  uint16_t pickColor = spacerPickRemoved ? C_PICK_OUT : C_OP;
+  for (int i = 0; i < 6; ++i) M5.Display.drawRoundRect(x + i, y + i, w - i * 2, h - i * 2, 18 - i, pickColor);
+  M5.Display.setTextDatum(middle_center);
+  M5.Display.setTextColor(spacerPickRemoved ? C_MSG_WARN_TEXT : C_TEXT);
+  drawFittedString(spacerPickRemoved ? "外した" : "入れた", &fonts::lgfxJapanGothicP_40, 1.7f, cx, y + 75, maxW);
+  M5.Display.setTextColor(C_TEXT);
+  drawFittedString("スペーサーの", &fonts::lgfxJapanGothicP_36, 1.0f, cx, y + 150, maxW);
+  drawFittedString("厚さを選ぶ", &fonts::lgfxJapanGothicP_36, 1.0f, cx, y + 200, maxW);
+  M5.Display.setTextColor(C_SUBTEXT);
+  if (spacerPickRemoved) {
+    drawFittedString("（いま外したもの）", &fonts::lgfxJapanGothicP_28, 1.0f, cx, y + 250, maxW);
+    drawFittedString("次に、入れた厚さ", &fonts::lgfxJapanGothicP_28, 1.0f, cx, y + 325, maxW);
+  } else {
+    drawFittedString("（いま入れたもの）", &fonts::lgfxJapanGothicP_28, 1.0f, cx, y + 250, maxW);
+    if (removedIndex >= 0) {
+      M5.Display.setTextColor(C_MSG_WARN_TEXT);
+      drawFittedString(String("外した：") + SPACER_THICKNESSES[removedIndex], &fonts::lgfxJapanGothicP_32, 1.0f, cx, y + 325, maxW);
+    }
+  }
+  M5.Display.setTextColor(C_TEXT);
+  M5.Display.setTextDatum(middle_left);
 }
 
 void activate(const Button& b) {
@@ -1765,6 +1815,8 @@ void setupColors() {
   C_PC = d.color565(0x25, 0x63, 0xC9);
   C_CR = d.color565(0x7A, 0x4F, 0xC0);
   C_VALVE = d.color565(0x4B, 0x5A, 0x73);
+  // スペーサーの外した厚さのページの色(2026-12-02)。前回の厚さの印(C_SELECTED の明るい黄色)と見分けられる暗さにする。
+  C_PICK_OUT = d.color565(0x9A, 0x63, 0x00);
 }
 
 // 無線用チップ ESP32-C6 の電源を切って入れ直す(WIFI_CHIP_POWER_* の説明)。WiFi を始める前に 1 回だけ呼ぶ。
