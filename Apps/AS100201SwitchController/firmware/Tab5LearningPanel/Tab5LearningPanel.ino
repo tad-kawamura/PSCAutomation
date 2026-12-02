@@ -110,6 +110,9 @@
 //     MAXFLOW:<PC>;<CR>;<合う範囲> で返す。項目は <H|M|L|N>|<文>。受けたら結果の画面(FLOW_RESULT)、「閉じる」で 1 画面目へ
 //     (PC は先に MAXFLOWCHECK:1 を送るので、閉じると今までの 1 画面目)
 //   - 判定・確認したは、測っている間に加えて、直前の記録が止めた測定(LAST:M)のときも押せる(人の要望「測定停止の波形も判定したい」)
+//   - 2026-12-02(人の要望。やり取りは変えないので版は 14 のまま): ①の画面に「減磁」を足す。ノズルを確かめて減磁が要ると
+//     分かっても、それまで①から減磁を記録できなかった(SN207 の次の個体)。押すと減磁の画面(しっかり・ちょんちょん)へ進み、
+//     記録すると PC が①②を最初からにする(今までどおり)。減磁の画面・ちょんちょんの画面の「戻る」と、ちょんちょんを断られたときは①へ
 //
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
 //   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:14 を返す(この道が今の道になる)
@@ -795,7 +798,11 @@ void handleLine(Path from, const String& line) {
       setMessage(MSG_INFO, "最大流量を読んでいます…", "測定を止めて保存し、±30mA の流量を読んでいます");
       return;
     }
-    setMessage(MSG_OK, ((target.startsWith("ACT:NOZZLE:") || target.startsWith("ACT:DEMAG:")) && target.endsWith(":CANCEL") ?"取り消しました：" : "記録しました：") + describe(target), "");
+    // 2026-12-02: ①から減磁したとき(ノズルの確認が済む前)は、PC の NOZZLECHECK: で「確認からです」が出ないので、ここで言う。
+    // 済んだあとの減磁は、続いて届く NOZZLECHECK:0:0 で今までどおり知らせる。
+    bool demagRecorded = target.startsWith("ACT:DEMAG:FULL") || target.startsWith("ACT:DEMAG:TAP:DONE");
+    setMessage(MSG_OK, ((target.startsWith("ACT:NOZZLE:") || target.startsWith("ACT:DEMAG:")) && target.endsWith(":CANCEL") ?"取り消しました：" : "記録しました：") + describe(target),
+               demagRecorded && panelMode == 'L' && !nozzleChecksDone() ? "減磁したので、ノズルの確認（①）を P 側・R 側ともやり直してください" : "");
     return;
   }
   if (line.startsWith("NAK:")) {
@@ -804,8 +811,8 @@ void handleLine(Path from, const String& line) {
     // 合わせ始めを断られたら、操作の画面へ戻す(合わせている画面のまま測らないように。版 6)。
     // 版 10: 両方を確かめる前は確認の画面へ。
     if (target.startsWith("ACT:NOZZLE:") && target.indexOf(":START") > 0 && screen == NOZZLE) screen = nozzleReturnScreen();
-    // 版 11: ちょんちょんの合わせ始めを断られたら、操作の画面へ戻す。
-    if (target.startsWith("ACT:DEMAG:TAP:START") && screen == TAP) screen = OPS;
+    // 版 11: ちょんちょんの合わせ始めを断られたら、操作の画面へ戻す(2026-12-02: ①から入ったときは①へ)。
+    if (target.startsWith("ACT:DEMAG:TAP:START") && screen == TAP) screen = nozzleReturnScreen();
     // 「バルブを動かす」を断られたら(シリアル番号が入っていない、など)、1 画面目へ戻す(2026-11-27 人の指摘)。
     if (target == "VALVE" && screen == OPS) screen = HOME;
     showRefusal(line.substring(4), target.length() ? "受け付けられませんでした" : "記録できませんでした");
@@ -957,6 +964,7 @@ bool measurementReadable() {
 }
 
 // 版 10: ノズルの画面から戻る先(確かめる前は確認の画面 = 1 画面目、済んだあとは操作の画面)。
+// 2026-12-02: 減磁の画面・ちょんちょんの画面から戻る先にも使う(①から減磁に入ったときは①へ戻す)。
 Screen nozzleReturnScreen() {
   return nozzleChecksDone() ? OPS : HOME;
 }
@@ -1011,13 +1019,16 @@ void layoutButtons() {
     // ノズルの確認の画面(版 10): 題名の下に P 側・R 側の 2 つ。確かめた側は緑で「確認済み」(もう一度押して確かめ直せる)。
     // 右の列は取消だけ(直前の確認を取り消す)。完了は置かない(人の決定)。
     // 2026-12-01(人の指摘「なぜこの画面に来たか分からない」): 題名を 2 行にし、右の列の上に流れの表示(drawGateSteps)。
+    // 2026-12-02(人の要望): 右に「減磁」(ノズルを確かめて減磁が要ると分かったとき。記録すると①からやり直し)。
+    // 確認の 2 つと見分けるため、色は「バルブを動かす」と同じにする。
     const int contentTop = top + GATE_TITLE_H;
-    int cw = (leftW - GAP) / 2;
+    int cw = (leftW - GAP * 2) / 3;
     int h = bottom - contentTop;
     addButton(GAP, contentTop, cw, h, B_NOZ_P, nozzleCheckedP ? "ノズル P 側\n確認済み" : "ノズル P 側\nの確認",
               nozzleCheckedP ? C_DONE : C_OP);
     addButton(GAP + cw + GAP, contentTop, cw, h, B_NOZ_R, nozzleCheckedR ? "ノズル R 側\n確認済み" : "ノズル R 側\nの確認",
               nozzleCheckedR ? C_DONE : C_OP);
+    addButton(GAP + (cw + GAP) * 2, contentTop, leftW - (cw + GAP) * 2, h, B_DEMAG, "減磁が\n要るとき", C_VALVE);
     addButton(rightX, top + GATE_STEPS_H + GAP, rightW, bottom - top - GATE_STEPS_H - GAP, B_UNDO, "取消", C_UNDO);
     return;
   }
@@ -1608,10 +1619,11 @@ void activate(const Button& b) {
       // 版 10: 確認の画面から来たとき(両方を確かめる前)は確認の画面へ。
       if (screen == NOZZLE) { sendCommand(String("ACT:NOZZLE:") + side + ":CANCEL", nozzleReturnScreen()); break; }
       // 版 11: ちょんちょんの画面の「戻る」も押し間違い: 合わせ始めを取り消して操作の画面へ。
-      if (screen == TAP) { sendCommand("ACT:DEMAG:TAP:CANCEL", OPS); break; }
-      // 厚さ・差のページは 1 つ前のページへ。減磁・スペーサーは操作の画面へ(版 6)。操作の画面は 1 画面目へ。
+      // 2026-12-02: ①から減磁に入ったとき(ノズルの確認が済む前)は①へ。
+      if (screen == TAP) { sendCommand("ACT:DEMAG:TAP:CANCEL", nozzleReturnScreen()); break; }
+      // 厚さ・差のページは 1 つ前のページへ。減磁・スペーサーは操作の画面へ(版 6。減磁は①から入ったなら①へ)。操作の画面は 1 画面目へ。
       screen = screen == SPACER_DIFF ? SPACER_PICK : screen == SPACER_PICK ? SPACER
-             : (screen == DEMAG || screen == SPACER) ? OPS : HOME;
+             : screen == DEMAG ? nozzleReturnScreen() : screen == SPACER ? OPS : HOME;
       break;
     case B_NO:    screen = HOME; break;
     case B_FULL:  sendOperation("ACT:DEMAG:FULL", HOME); break;
