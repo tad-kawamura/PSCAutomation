@@ -288,6 +288,7 @@ internal sealed partial class MainForm : Form
             {
                 { NozzleStep: As100201NozzleStep.Aligned } => As100201LearningSession.StopByAligned,
                 { NozzleStep: As100201NozzleStep.Checked } => As100201LearningSession.StopByChecked,
+                { NozzleStep: As100201NozzleStep.Failed } => As100201LearningSession.StopByFailed,   // 版 16
                 { Kind: As100201PanelCommandKind.NozzleCancel } => As100201LearningSession.StopByNozzleBack,
                 _ => As100201LearningSession.StopByPanel
             };

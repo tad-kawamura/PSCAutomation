@@ -109,7 +109,7 @@ internal sealed class As100201VirtualPanelLink : IAs100201SerialLink
         // 版 11: ちょんちょんは合わせ始め・合わせた・戻る(段階の無い ACT:DEMAG:TAP は Tab5 から送らなくなった)。
         lines.AddRange(["VALVE", "ACT:MAG", "ACT:DEMAG:FULL", "ACT:DEMAG:TAP:START", "ACT:DEMAG:TAP:DONE", "ACT:DEMAG:TAP:CANCEL"]);
         foreach (string side in new[] { "P", "R" })
-            foreach (string step in new[] { "START", "DONE", "CHECK", "CANCEL" })   // CHECK(見ただけ)は版 9
+            foreach (string step in new[] { "START", "DONE", "CHECK", "FAIL", "CANCEL" })   // CHECK(見ただけ)は版 9、FAIL(合わせられない)は版 16
                 lines.Add($"ACT:NOZZLE:{side}:{step}");
         lines.Add("REMEASURE");
         // スペーサーは厚さの組み合わせが多いので、ここでは入れた厚さ・外した厚さとも既定の厚さで並べ、

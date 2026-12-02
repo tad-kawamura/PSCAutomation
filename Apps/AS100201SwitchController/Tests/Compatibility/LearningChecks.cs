@@ -47,7 +47,7 @@ internal static class LearningChecks
         // 並べる行は全部パネルの行として読め、重複がない(版 11: 発振器 6・バルブを動かす・着磁 1・減磁 4(しっかり・ちょんちょん 3)・ノズル 8・測り直す・
         // スペーサー 4・完了・取消・測定停止・判定(版 13)・最大流量の確認(版 14))。
         var lines = As100201VirtualPanelLink.AllCommands.Select(c => c.Line).ToList();
-        Check(lines.Count == 32 && lines.Distinct().Count() == 32 && lines.Contains("JUDGE") && lines.Contains("ACT:MAXFLOW:DONE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:0.450") &&
+        Check(lines.Count == 34 && lines.Distinct().Count() == 34 && lines.Contains("ACT:NOZZLE:P:FAIL") && lines.Contains("JUDGE") && lines.Contains("ACT:MAXFLOW:DONE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:0.450") &&
             lines[0] == "PHASE:PC1" && lines.Contains("VALVE") && lines.Contains("REMEASURE") &&
             lines[^5] == "DONE" && lines[^4] == "UNDO" && lines[^3] == "STOP" && lines[^2] == "JUDGE" && lines[^1] == "ACT:MAXFLOW:DONE", "virtual panel command list");
         Check(!link.Press("ACT:MAG") && received.Count == 0, "pressed before connection");
@@ -130,6 +130,12 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("ACT:NOZZLE:R:CHECK", out c) && c.Kind == As100201PanelCommandKind.Operation &&
             c.Operation == As100201Operation.NozzleR && c.NozzleStep == As100201NozzleStep.Checked &&
             c.DisplayName == "ノズル R 側（見ただけ（動かしていない））", "NOZZLE R CHECK");
+        // 版 16: ノズルの「合わせられない」。
+        Check(As100201PanelCommand.TryParse("ACT:NOZZLE:P:FAIL", out c) && c.Kind == As100201PanelCommandKind.Operation &&
+            c.Operation == As100201Operation.NozzleP && c.NozzleStep == As100201NozzleStep.Failed &&
+            c.DisplayName == "ノズル P 側（合わせられない）", "NOZZLE P FAIL");
+        Check(As100201PanelCommand.TryParse("ACT:NOZZLE:R:FAIL:MOVED", out c) && c.Moved && c.NozzleStep == As100201NozzleStep.Failed &&
+            !As100201PanelCommand.TryParse("ACT:NOZZLE:P:fail", out _) && !As100201PanelCommand.TryParse("ACT:DEMAG:TAP:FAIL", out _), "NOZZLE FAIL forms");
         // 版 8: 位相3(立ち上がりの帰りを見る)。
         Check(As100201PanelCommand.TryParse("PHASE:PC3", out c) && c.ToSwitch() is { Button: "PC_go", Kind: As100201PressKind.Triple } && c.DisplayName == "PC 位相3" &&
             As100201PanelCommand.TryParse("PHASE:CR3", out c) && c.ToSwitch() is { Button: "CR_go", Kind: As100201PressKind.Triple } && c.DisplayName == "CR 位相3" &&
@@ -194,7 +200,9 @@ internal static class LearningChecks
         // 版 13(2026-12-01、判定ボタン)。版 12 までのスケッチは書き込み直しを求める。
         // 版 14(2026-12-01、最大流量の確認の画面。PC が MAXFLOWCHECK: を送る)。版 13 までのスケッチは書き込み直しを求める。
         // 版 15(2026-12-01、スペーサーで外した厚さ。ACT:SPACER の 6 つ目が変わった)。版 14 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:15") is null, "panel version 15 rejected");
+        // 版 16(2026-12-02、ノズルの「合わせられない」)。版 15 までのスケッチは書き込み直しを求める。
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:16") is null, "panel version 16 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:15")?.Contains("版 15") == true, "panel version 15 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:14")?.Contains("版 14") == true, "panel version 14 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:13")?.Contains("版 13") == true, "panel version 13 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:12")?.Contains("版 12") == true, "panel version 12 accepted");
@@ -452,7 +460,7 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE", out var c) && c.Kind == As100201PanelCommandKind.MaxFlowCheck &&
             c.Operation == As100201Operation.MaxFlow && c.DisplayName == "最大流量を確認した" &&
             !As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE:MOVED", out _) && !As100201PanelCommand.TryParse("ACT:MAXFLOW:START", out _), "MAXFLOW line");
-        Check(As100201PanelProtocol.PanelVersion == 15 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 15");
+        Check(As100201PanelProtocol.PanelVersion == 16 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 16");
 
         // 高い・合う・低い: 判定と同じ模擬の波形(PC +30 mA で 3.90、CR -30 mA で 5.13〜5.14 L/min)。
         var current = new List<double>();
@@ -768,7 +776,7 @@ internal static class LearningChecks
     // 3c. 番号ごとに最初にノズルの P 側・R 側を確かめる(版 10、2026-12-01 人の決定)
     private static void NozzleCheckGateChecks()
     {
-        var (s, _, _, logs, _) = NewSession(new DateTime(2026, 12, 1, 11, 0, 0), []);
+        var (s, ledger, _, logs, _) = NewSession(new DateTime(2026, 12, 1, 11, 0, 0), []);
         var undo = As100201PanelCommand.Parse("UNDO");
         Check(s.NozzleCheckLine() == "NOZZLECHECK:0:0" && !s.NozzleChecksDone, "gate: fresh serial");
         // 合わせ始めだけ・戻るでは済まない。
@@ -796,8 +804,8 @@ internal static class LearningChecks
         s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK"));
         Check(s.NozzleChecksDone && s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "gate: done");
         Check(s.SelectSerial("SN002", null) && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "gate: next serial");
-        // 2026-12-02(人の要望): ①の途中(P 側だけ確かめた)で減磁が要ると分かったら、①の画面から減磁を記録する。
-        // PC は①が済む前の減磁も受け付け、①を最初からにする。取り消せば P 側済みに戻る。ちょんちょんは合わせ始め・戻るでは戻さない。
+        // 2026-12-02: ①の途中(P 側だけ確かめた)で減磁しても、①を最初からにする。取り消せば P 側済みに戻る。ちょんちょんは合わせ始め・戻るでは戻さない。
+        // (版 16 から①に減磁のボタンは無く、ノズルの「合わせられない」→ 操作の画面から減磁する。PC の動きは同じ)
         s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:START"));
         s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
         Check(s.NozzleCheckLine() == "NOZZLECHECK:1:0", "gate demag: P checked");
@@ -808,7 +816,17 @@ internal static class LearningChecks
         Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:CANCEL")) == "ACK:ACT:DEMAG:TAP:CANCEL" && s.NozzleCheckLine() == "NOZZLECHECK:1:0", "gate demag: tap cancel keeps P");
         s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:START"));
         Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:DONE")) == "ACK:ACT:DEMAG:TAP:DONE" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "gate demag: tap done resets");
-        Pass("nozzle check gate (v10): ALIGNED / CHECK of each side opens it, START / CANCEL does not, undo of the checking row closes that side, later nozzle undo keeps it open, reset on serial select / done, demag before both checked resets them (2026-12-02)");
+        // 版 16(2026-12-02、人の要望): ノズルの「合わせられない」。合わせている状態を終え(測っていれば止める)、行の備考は「合わせられない」。
+        // ノズルの確認は済んだことにしない。取り消すと合わせている状態に戻る。そのあと減磁などを記録すると①が最初から。
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:START"));
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:FAIL")) == "ACK:ACT:NOZZLE:P:FAIL" && s.NozzleCheckLine() == "NOZZLECHECK:0:0" &&
+            s.AligningNozzleSide is null && ledger.Rows[^1] is { Operation: "ノズル P" } && ledger.Rows[^1].Note.StartsWith("合わせられない"), "fail: P row " + ledger.Rows[^1].Note);
+        Check(s.HandleCommand(undo) == "ACK:UNDO" && s.AligningNozzleSide == 'P' && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "fail: undo reopens aligning");
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:START"));
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:FAIL")) == "ACK:ACT:NOZZLE:R:FAIL" && s.NozzleCheckLine() == "NOZZLECHECK:1:0" && !s.NozzleChecksDone, "fail: R not counted");
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:FULL")) == "ACK:ACT:DEMAG:FULL" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "fail: demag after fail resets");
+        Pass("nozzle check gate (v10): ALIGNED / CHECK of each side opens it, START / CANCEL does not, undo of the checking row closes that side, later nozzle undo keeps it open, reset on serial select / done, demag before both checked resets them, FAIL ends aligning without checking (v16)");
     }
 
     // 3d. ちょんちょんは波形を見ながら合わせる・減磁したらノズルの確認から(版 11、2026-12-01 人の要望と決定「減磁はすべて」)
@@ -994,7 +1012,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:15";
+        public string HelloReply = "AS100201_PANEL_READY:16";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -1071,7 +1089,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:15";
+        link.HelloReply = "AS100201_PANEL_READY:16";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }

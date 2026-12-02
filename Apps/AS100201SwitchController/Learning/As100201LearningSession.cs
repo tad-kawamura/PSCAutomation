@@ -45,6 +45,7 @@ internal sealed class As100201LearningSession
     public const string StopByRemeasure = "測り直す";
     public const string StopByAligned = "合わせた";
     public const string StopByChecked = "見ただけ";   // 版 9
+    public const string StopByFailed = "合わせられない";   // 版 16
     public const string StopByNozzleBack = "戻る";
     // Tab5 の「測定停止」(版 6 は通常モードだけ。版 7 で学習モードの 1 画面目にも置いた。2026-11-27 人の決定)。
     public const string StopByPanelStop = "Tab5 の測定停止";
@@ -501,8 +502,8 @@ internal sealed class As100201LearningSession
         if (firstNote.Length > 0) notes.Add(firstNote);
         // 版 6: ノズルの段階(合わせ始め / 合わせた)を備考の先頭に書く。かかった時間は 2 行の日時の差で、画面には出さない。
         if (command.NozzleStepText.Length > 0) notes.Add(command.NozzleStepText);
-        // 「見ただけ」(版 9)も「合わせた」と同じく、合わせている状態を終える(取り消すと合わせている状態に戻る)。
-        bool endsNozzle = command.NozzleStep is As100201NozzleStep.Aligned or As100201NozzleStep.Checked;
+        // 「見ただけ」(版 9)・「合わせられない」(版 16)も「合わせた」と同じく、合わせている状態を終える(取り消すと合わせている状態に戻る)。
+        bool endsNozzle = command.NozzleStep is As100201NozzleStep.Aligned or As100201NozzleStep.Checked or As100201NozzleStep.Failed;
         bool alignedOwnNozzle = endsNozzle &&
             _nozzleStart is { } open && open.Row.Operation == command.OperationText;
         if (endsNozzle && _nozzleStart is null) notes.Add("合わせ始め なし");
@@ -546,7 +547,8 @@ internal sealed class As100201LearningSession
             _nozzleStart = null;
         }
         Log?.Invoke($"操作 {command.DisplayName} を記録" + (notes.Count == 0 ? "" : $"（{row.Note}）"));
-        if (endsNozzle) RememberNozzleCheck(command.NozzleSide, _undoable);
+        // 版 16: 「合わせられない」はノズルの確認が済んだことにしない(次に着磁・減磁・スペーサーを選び、①からやり直す)。
+        if (endsNozzle && command.NozzleStep != As100201NozzleStep.Failed) RememberNozzleCheck(command.NozzleSide, _undoable);
         // 版 11(2026-12-01、人の決定「減磁はすべて」): 減磁はバルブを動かしたことになるので(立ち上がりが動く)、
         // しっかりは記録した時点、ちょんちょんは「合わせた」の時点で、ノズルの確認を最初からにする。取り消せば元の確認に戻す。
         // 2026-12-01 午後(人の要望。SN207 の調整中。やり取りは変えないので版 12 のまま): 着磁・スペーサーも同じく、記録した時点でノズルの確認を最初からにする。

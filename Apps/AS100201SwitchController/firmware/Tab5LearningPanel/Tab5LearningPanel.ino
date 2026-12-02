@@ -110,22 +110,28 @@
 //     MAXFLOW:<PC>;<CR>;<合う範囲> で返す。項目は <H|M|L|N>|<文>。受けたら結果の画面(FLOW_RESULT)、「閉じる」で 1 画面目へ
 //     (PC は先に MAXFLOWCHECK:1 を送るので、閉じると今までの 1 画面目)
 //   - 判定・確認したは、測っている間に加えて、直前の記録が止めた測定(LAST:M)のときも押せる(人の要望「測定停止の波形も判定したい」)
-//   - 2026-12-02(人の要望。やり取りは変えないので版は 14 のまま): ①の画面に「減磁」を足す。ノズルを確かめて減磁が要ると
-//     分かっても、それまで①から減磁を記録できなかった(SN207 の次の個体)。押すと減磁の画面(しっかり・ちょんちょん)へ進み、
-//     記録すると PC が①②を最初からにする(今までどおり)。減磁の画面・ちょんちょんの画面の「戻る」と、ちょんちょんを断られたときは①へ
+//   - 2026-12-02 に①の画面に「減磁が要るとき」を足したが、人の意図と違ったので版 16 でなくした(下の「版 16」)
 //
 // 版 15(2026-12-01、人の決定と承認。SPEC_調整操作の記録.md「版 15 の変更」): スペーサーで外した厚さも残す
 //   - 上げる / 下げる のあと、外した厚さ → 入れた厚さ の 2 ページ(並びは今までの厚さのページと同じ。タブの段の左の端に札
 //     「外した」(黄色)「入れた」(白))。入れた厚さを選んだ時点で ACT:SPACER:<P|R>:<UP|DOWN>:<入れた厚さ>:<外した厚さ> を送る
 //   - 表示との差(μm)のページはなくした(ミクロン単位の差は簡易に測れないため)。「戻る」は 1 つ前のページへ
 //
+// 版 16(2026-12-02、人の要望と選択。SPEC_調整操作の記録.md「版 16 の変更」): ノズルの画面に「合わせられない」
+//   - ノズルを合わせてみたが合わなかった(減磁かスペーサーを変えないと合わない)ときに押す(ACT:NOZZLE:P|R:FAIL)。
+//     PC は「合わせた」と同じく測っていれば止めて保存し、操作の行(備考「合わせられない」)を書く。ノズルの確認は済んだことにしない
+//   - 押すと操作の画面へ進み、着磁・減磁・スペーサーから次の操作を選ぶ(記録すると PC が①②を最初からにする。今までどおり)。
+//     減磁かスペーサーかを決めつけないため、ボタンの言葉は起きたことだけ(人の選択)
+//   - ノズルの画面の下の段は「合わせた」「見ただけ」「合わせられない」「測り直す」の 4 つ
+//   - 12-02 に①の画面に足した「減磁が要るとき」はなくした(ノズルを合わせてみてから決めるので、入り口を 1 つにする)
+//
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
-//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:15 を返す(この道が今の道になる)
+//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:16 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
 //   パネル → PC  PHASE:PC1|PC2|PC3|CR1|CR2|CR3 / VALVE / REMEASURE / STOP(版 6。位相3 は版 8。返事 ACK は表示しない)
-//   パネル → PC  ACT:MAG / ACT:DEMAG:FULL / ACT:DEMAG:TAP:START|DONE|CANCEL(版 11)/ ACT:NOZZLE:P|R:START|DONE|CHECK|CANCEL(CHECK は版 9)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>(版 15)/ DONE / UNDO
+//   パネル → PC  ACT:MAG / ACT:DEMAG:FULL / ACT:DEMAG:TAP:START|DONE|CANCEL(版 11)/ ACT:NOZZLE:P|R:START|DONE|CHECK|FAIL|CANCEL(CHECK は版 9、FAIL は版 16)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>(版 15)/ DONE / UNDO
 //               操作の行には、後ろに :MOVED(測定中に動かした)が付くことがある(版 5。戻る CANCEL には付かない)
 //   パネル → PC  HOME / SELECT / NOZZLE:P / NOZZLE:R / DEMAG:TAP   画面の位置(1 画面目 / 操作を選んでいる途中 / ノズルの画面 /
 //               ちょんちょんの画面(版 11)。返事なし)
@@ -156,7 +162,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:15";  // 版 15。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:16";  // 版 16。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -209,6 +215,9 @@ const int LOW_BATTERY_LEVEL = 20;                  // これ以下で画面の�
 const int BATTERY_MIN_PRESENT_MV = 4000;           // これ未満の電圧は電池なし(PC の As100201PanelBattery.MinPresentMillivolts と揃える)
 const int BATTERY_MIN_PLAUSIBLE_MV = 6000;         // 4000 以上でこれ未満は 2 セルではありえないので読み違いとして捨てる(版 7)
 const unsigned long DIM_AFTER_MS = 60000;          // 触らなければ画面を暗くするまで(AI の仮決め。実物で決める)
+// ボタンを確定したあと、次のタッチを受け付けない時間(2026-12-02、人の指摘: 指が短い間に 2 回触れて、
+// 次の画面の同じ位置のボタンまで押してしまう。スイッチのチャタリングではない)。値は AI の仮決め。実物で決める。
+const unsigned long TOUCH_GUARD_MS = 400;
 const uint8_t DIM_BRIGHTNESS = 24;                 // 暗いときの明るさ(0〜255。状態は読める程度。実物で決める)
 const unsigned long FRAME_INTERVAL_MS = 250;
 const unsigned long REPLY_TIMEOUT_MS = 2000;   // 送ってから ACK / NAK が来ないと「返事なし」を出す
@@ -237,7 +246,7 @@ enum ButtonId : uint8_t {
   B_NONE, B_MAG, B_DEMAG, B_NOZ_P, B_NOZ_R, B_SPC_P, B_SPC_R, B_DONE, B_UNDO,
   B_BACK, B_FULL, B_TAP, B_UP, B_DOWN, B_YES, B_NO,
   B_TAB, B_THICK, B_MOVED,
-  B_PHASE, B_VALVE, B_STOP, B_ALIGNED, B_REMEASURE, B_CHECKED, B_TAP_DONE, B_DC,
+  B_PHASE, B_VALVE, B_STOP, B_ALIGNED, B_REMEASURE, B_CHECKED, B_FAILED, B_TAP_DONE, B_DC,
   B_JUDGE, B_CLOSE, B_FLOW_DONE
 };
 
@@ -301,6 +310,8 @@ unsigned long lastTouchAt = 0;
 String pendingLine;           // 送って返事を待っている行(空なら待っていない)
 unsigned long pendingAt = 0;
 int pressedIndex = -1;          // 押している最中のボタン(buttons の添字。なければ -1)
+unsigned long lastActivateAt = 0;   // 最後にボタンを確定した時刻(TOUCH_GUARD_MS の間は次のタッチを受け付けない)
+bool activatedOnce = false;         // 起動してから 1 回でも確定した(起動直後に受け付けない時間を作らないため)
 // 版 5: 「測定中に動かした」の印(次に確定する操作 1 件に付く)。
 bool movedMark = false;
 // 版 5: PC から届いた直前の記録(取消の対象)。kind は 'M'(測定)/ 'O'(操作)/ 0(取り消せるものなし)。
@@ -393,6 +404,7 @@ String describe(const String& line) {
     char s = line.charAt(11);
     if (line.endsWith(":DONE")) return String(s) + " 側の立ち上がりを合わせた";
     if (line.endsWith(":CHECK")) return String("ノズル ") + s + " 側（見ただけ）";
+    if (line.endsWith(":FAIL")) return String("ノズル ") + s + " 側（合わせられない）";   // 版 16
     if (line.endsWith(":CANCEL")) return String("ノズル ") + s + " 側（戻る）";
     return String("ノズル ") + s + " 側（合わせ始め）";
   }
@@ -808,11 +820,16 @@ void handleLine(Path from, const String& line) {
       setMessage(MSG_INFO, "最大流量を読んでいます…", "測定を止めて保存し、±30mA の流量を読んでいます");
       return;
     }
-    // 2026-12-02: ①から減磁したとき(ノズルの確認が済む前)は、PC の NOZZLECHECK: で「確認からです」が出ないので、ここで言う。
-    // 済んだあとの減磁は、続いて届く NOZZLECHECK:0:0 で今までどおり知らせる。
-    bool demagRecorded = target.startsWith("ACT:DEMAG:FULL") || target.startsWith("ACT:DEMAG:TAP:DONE");
+    // 版 16: 「合わせられない」のあとは操作の画面にいるので、次に何を選ぶかを言う。
+    // ノズルの確認が済む前に着磁・減磁・スペーサーを記録したとき(「合わせられない」のあと)は、PC の NOZZLECHECK: で
+    // 「確認からです」が出ないので、ここで言う。済んだあとは、続いて届く NOZZLECHECK:0:0 で今までどおり知らせる。
+    bool failed = target.startsWith("ACT:NOZZLE:") && target.indexOf(":FAIL") > 0;
+    bool resetsChecks = target.startsWith("ACT:MAG") || target.startsWith("ACT:DEMAG:FULL") ||
+                        target.startsWith("ACT:DEMAG:TAP:DONE") || target.startsWith("ACT:SPACER:");
+    String detail = failed ? "着磁・減磁・スペーサーから次の操作を選んでください（記録するとノズルの確認（①）からやり直し）"
+                  : resetsChecks && panelMode == 'L' && !nozzleChecksDone() ? "ノズルの確認（①）を P 側・R 側ともやり直してください" : "";
     setMessage(MSG_OK, ((target.startsWith("ACT:NOZZLE:") || target.startsWith("ACT:DEMAG:")) && target.endsWith(":CANCEL") ?"取り消しました：" : "記録しました：") + describe(target),
-               demagRecorded && panelMode == 'L' && !nozzleChecksDone() ? "減磁したので、ノズルの確認（①）を P 側・R 側ともやり直してください" : "");
+               detail);
     return;
   }
   if (line.startsWith("NAK:")) {
@@ -821,8 +838,10 @@ void handleLine(Path from, const String& line) {
     // 合わせ始めを断られたら、操作の画面へ戻す(合わせている画面のまま測らないように。版 6)。
     // 版 10: 両方を確かめる前は確認の画面へ。
     if (target.startsWith("ACT:NOZZLE:") && target.indexOf(":START") > 0 && screen == NOZZLE) screen = nozzleReturnScreen();
-    // 版 11: ちょんちょんの合わせ始めを断られたら、操作の画面へ戻す(2026-12-02: ①から入ったときは①へ)。
-    if (target.startsWith("ACT:DEMAG:TAP:START") && screen == TAP) screen = nozzleReturnScreen();
+    // 版 11: ちょんちょんの合わせ始めを断られたら、操作の画面へ戻す。
+    if (target.startsWith("ACT:DEMAG:TAP:START") && screen == TAP) screen = OPS;
+    // 版 16: 「合わせられない」を断られたら、ノズルの画面へ戻す(PC はまだ合わせている)。
+    if (target.startsWith("ACT:NOZZLE:") && target.indexOf(":FAIL") > 0 && screen == OPS) screen = NOZZLE;
     // 「バルブを動かす」を断られたら(シリアル番号が入っていない、など)、1 画面目へ戻す(2026-11-27 人の指摘)。
     if (target == "VALVE" && screen == OPS) screen = HOME;
     showRefusal(line.substring(4), target.length() ? "受け付けられませんでした" : "記録できませんでした");
@@ -974,7 +993,6 @@ bool measurementReadable() {
 }
 
 // 版 10: ノズルの画面から戻る先(確かめる前は確認の画面 = 1 画面目、済んだあとは操作の画面)。
-// 2026-12-02: 減磁の画面・ちょんちょんの画面から戻る先にも使う(①から減磁に入ったときは①へ戻す)。
 Screen nozzleReturnScreen() {
   return nozzleChecksDone() ? OPS : HOME;
 }
@@ -1029,16 +1047,14 @@ void layoutButtons() {
     // ノズルの確認の画面(版 10): 題名の下に P 側・R 側の 2 つ。確かめた側は緑で「確認済み」(もう一度押して確かめ直せる)。
     // 右の列は取消だけ(直前の確認を取り消す)。完了は置かない(人の決定)。
     // 2026-12-01(人の指摘「なぜこの画面に来たか分からない」): 題名を 2 行にし、右の列の上に流れの表示(drawGateSteps)。
-    // 2026-12-02(人の要望): 右に「減磁」(ノズルを確かめて減磁が要ると分かったとき。記録すると①からやり直し)。
-    // 確認の 2 つと見分けるため、色は「バルブを動かす」と同じにする。
+    // 2026-12-02 に右に「減磁が要るとき」を足したが、版 16 でなくした(ノズルの画面の「合わせられない」から操作を選ぶ)。
     const int contentTop = top + GATE_TITLE_H;
-    int cw = (leftW - GAP * 2) / 3;
+    int cw = (leftW - GAP) / 2;
     int h = bottom - contentTop;
     addButton(GAP, contentTop, cw, h, B_NOZ_P, nozzleCheckedP ? "ノズル P 側\n確認済み" : "ノズル P 側\nの確認",
               nozzleCheckedP ? C_DONE : C_OP);
     addButton(GAP + cw + GAP, contentTop, cw, h, B_NOZ_R, nozzleCheckedR ? "ノズル R 側\n確認済み" : "ノズル R 側\nの確認",
               nozzleCheckedR ? C_DONE : C_OP);
-    addButton(GAP + (cw + GAP) * 2, contentTop, leftW - (cw + GAP) * 2, h, B_DEMAG, "減磁が\n要るとき", C_VALVE);
     addButton(rightX, top + GATE_STEPS_H + GAP, rightW, bottom - top - GATE_STEPS_H - GAP, B_UNDO, "取消", C_UNDO);
     return;
   }
@@ -1109,10 +1125,13 @@ void layoutButtons() {
     int y2 = contentTop + (ch + GAP) * 2;
     addPhaseButtons(GAP, contentTop, leftW, ch);
     // 版 9: 下の段は「合わせた」(動かした)・「見ただけ」(動かしていない)・「測り直す」。
-    int cw = (leftW - GAP * (PHASE_PER_SIDE - 1)) / PHASE_PER_SIDE;
+    // 版 16: 「見ただけ」と「測り直す」の間に「合わせられない」(押すと操作の画面へ)。4 つを同じ幅で並べる。
+    const int columns = 4;
+    int cw = (leftW - GAP * (columns - 1)) / columns;
     addButton(GAP, y2, cw, ch, B_ALIGNED, side == 'P' ? "P 側を\n合わせた" : "R 側を\n合わせた", C_DONE);
-    addButton(GAP + cw + GAP, y2, cw, ch, B_CHECKED, "見ただけ\n（動かさない）", C_VALVE);
-    addButton(GAP + (cw + GAP) * 2, y2, leftW - (cw + GAP) * 2, ch, B_REMEASURE, "測り直す", C_BACK);
+    addButton(GAP + cw + GAP, y2, cw, ch, B_CHECKED, "見ただけ\n動かさない", C_VALVE);   // 版 16: 幅が狭くなったので括弧を外した
+    addButton(GAP + (cw + GAP) * 2, y2, cw, ch, B_FAILED, "合わせ\nられない", C_UNDO);
+    addButton(GAP + (cw + GAP) * 3, y2, leftW - (cw + GAP) * 3, ch, B_REMEASURE, "測り直す", C_BACK);
   } else if (screen == TAP) {
     // ちょんちょんの画面(版 11): ノズルの画面と同じ並び。発振器は PC も CR も押せる(減磁は両方に効く)。
     // 下の段は横長の「ちょんちょんで合わせた」(2 つ分)と「測り直す」。取消は置かない。
@@ -1599,7 +1618,9 @@ void activate(const Button& b) {
     case B_ALIGNED: sendOperation(String("ACT:NOZZLE:") + side + ":DONE", HOME); break;
     // 見ただけ(版 9)。ノズルは動かしていない。「合わせた」と同じく 1 画面目へ。
     case B_CHECKED: sendOperation(String("ACT:NOZZLE:") + side + ":CHECK", HOME); break;
-    case B_MAG:   sendOperation("ACT:MAG", HOME); break;
+    // 合わせられない(版 16)。PC は測っていれば止めて保存し、確認は済んだことにしない。操作の画面へ(着磁・減磁・スペーサーを選ぶ)。
+    case B_FAILED: sendOperation(String("ACT:NOZZLE:") + side + ":FAIL", OPS); break;
+    case B_MAG:  sendOperation("ACT:MAG", HOME); break;
     // 測定中に動かした印の切り替え(版 5。版 6 で操作の画面へ移した)。
     // 版 7: 入れたあとに何をするかを下の帯に出す(2026-11-27 人の指摘「そのあと何をするのか分かりづらい」)。
     case B_MOVED:
@@ -1629,13 +1650,12 @@ void activate(const Button& b) {
       // 版 10: 確認の画面から来たとき(両方を確かめる前)は確認の画面へ。
       if (screen == NOZZLE) { sendCommand(String("ACT:NOZZLE:") + side + ":CANCEL", nozzleReturnScreen()); break; }
       // 版 11: ちょんちょんの画面の「戻る」も押し間違い: 合わせ始めを取り消して操作の画面へ。
-      // 2026-12-02: ①から減磁に入ったとき(ノズルの確認が済む前)は①へ。
-      if (screen == TAP) { sendCommand("ACT:DEMAG:TAP:CANCEL", nozzleReturnScreen()); break; }
-      // 厚さのページは 1 つ前のページへ(版 15: 入れた厚さ → 外した厚さ → 向き)。減磁・スペーサーは操作の画面へ
-      // (版 6。減磁は①から入ったなら①へ)。操作の画面は 1 画面目へ。
+      if (screen == TAP) { sendCommand("ACT:DEMAG:TAP:CANCEL", OPS); break; }
+      // 厚さのページは 1 つ前のページへ(版 15: 入れた厚さ → 外した厚さ → 向き)。減磁・スペーサーは操作の画面へ(版 6)。
+      // 操作の画面は 1 画面目へ(ノズルの確認が済む前なら①)。
       if (screen == SPACER_PICK && !spacerPickRemoved) { spacerPickRemoved = true; break; }
       screen = screen == SPACER_PICK ? SPACER
-             : screen == DEMAG ? nozzleReturnScreen() : screen == SPACER ? OPS : HOME;
+             : (screen == DEMAG || screen == SPACER) ? OPS : HOME;
       break;
     case B_NO:    screen = HOME; break;
     case B_FULL:  sendOperation("ACT:DEMAG:FULL", HOME); break;
@@ -1673,6 +1693,7 @@ void wake(unsigned long now) {
 // 押した所で色を変え、同じボタンの上で指を離したら確定する(押したまま外へずらせば取りやめ)。
 // 暗いときの最初のタッチは明るくするだけで、ボタンとしては受け付けない(暗い画面を触って誤って記録しないため)。
 // 版 6 で、触れても測定は止めないことにした(HOLD をなくした。止めるのは「バルブを動かす」と測定停止)。
+// 2026-12-02: ボタンを確定してから TOUCH_GUARD_MS の間に触れ始めたタッチは、離すまで丸ごと受け付けない(押した色も付けない)。
 void handleTouch(unsigned long now) {
   if (M5.Touch.getCount() == 0 && pressedIndex < 0) return;
   if (M5.Touch.getCount() > 0 && !dimmed) lastTouchAt = now;   // 押している間は暗くしない
@@ -1682,6 +1703,7 @@ void handleTouch(unsigned long now) {
       wake(now);
       return;
     }
+    if (activatedOnce && now - lastActivateAt < TOUCH_GUARD_MS) return;   // 確定の直後の 2 回目の触れ
     pressedIndex = hitTest(t.x, t.y);
     if (pressedIndex >= 0) redrawButton(pressedIndex);
   } else if (t.wasReleased()) {
@@ -1691,6 +1713,8 @@ void handleTouch(unsigned long now) {
     if (pressed < 0) return;
     if (released == pressed) {
       Button b = buttons[pressed];   // activate の中で並びが変わっても読めるよう写しを渡す
+      lastActivateAt = now;
+      activatedOnce = true;
       activate(b);
     }
     else redrawButton(pressed);

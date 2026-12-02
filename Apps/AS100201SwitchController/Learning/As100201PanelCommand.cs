@@ -49,12 +49,15 @@ internal enum As100201NozzleStep
     // 「P 側の立ち上がりを合わせた」
     Aligned,
     // 「見ただけ（動かしていない）」(版 9、2026-12-01 人の要望)。ノズルの位置を確かめただけで、ノズルは動かしていない
-    Checked
+    Checked,
+    // 「合わせられない」(版 16、2026-12-02 人の要望)。合わせてみたが合わなかった。起きたことだけを残す
+    // (減磁かスペーサーかは次に選んだ操作の行で分かる)。ノズルの確認は済んだことにしない
+    Failed
 }
 
 // タッチパネル(M5Stack Tab5)から届く確定済みの 1 行(SPEC_調整操作の記録.md「タッチパネルとのやり取り」「版 6 の変更」)。
 // 2 画面目以降の選択と取消の確認はパネルの中で完結し、PC には確定した 1 行だけが届く。
-//   ACT:MAG / ACT:DEMAG:FULL|TAP / ACT:NOZZLE:P|R:START|DONE|CHECK(CHECK は版 9)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>(版 15)/ DONE / UNDO
+//   ACT:MAG / ACT:DEMAG:FULL|TAP / ACT:NOZZLE:P|R:START|DONE|CHECK(CHECK は版 9)・FAIL(版 16)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>(版 15)/ DONE / UNDO
 //   PHASE:PC1|PC2|PC3|CR1|CR2|CR3(位相3 は版 8) / VALVE / REMEASURE / STOP / ACT:NOZZLE:P|R:CANCEL
 //   ACT:DEMAG:TAP:START|DONE|CANCEL(版 11。ちょんちょんの合わせ始め・合わせた・戻る)
 //   JUDGE(版 13。判定ボタン)
@@ -76,6 +79,7 @@ internal readonly record struct As100201PanelCommand(
     public const string NozzleStartText = "合わせ始め";
     public const string NozzleAlignedText = "合わせた";
     public const string NozzleCheckedText = "見ただけ（動かしていない）";
+    public const string NozzleFailedText = "合わせられない";   // 版 16
     // 発振器のボタンの名前(版 6)。PC の画面の位相 4 つ(PC 1 回押し・2 回押し・CR 1 回押し・2 回押しだった欄)に当たる。
     // 版 8(2026-12-01): 位相3(PC3 / CR3。立ち上がりの帰りを見る)を足した。
     // 版 12(2026-12-01): DC のボタン DCP(+5V・+30mA 固定)/ DCN(-5V・-30mA 固定)を足した(ちょんちょんの画面。最大流量を見る)。
@@ -117,6 +121,7 @@ internal readonly record struct As100201PanelCommand(
         As100201NozzleStep.Start => NozzleStartText,
         As100201NozzleStep.Aligned => NozzleAlignedText,
         As100201NozzleStep.Checked => NozzleCheckedText,
+        As100201NozzleStep.Failed => NozzleFailedText,
         _ => ""
     };
 
@@ -240,7 +245,8 @@ internal readonly record struct As100201PanelCommand(
                     };
                 return true;
             // 版 9: CHECK(見ただけ。ノズルは動かしていない)を足した。
-            case "NOZZLE" when parts.Length == 4 && parts[2] is "P" or "R" && parts[3] is "START" or "DONE" or "CHECK" or "CANCEL":
+            // 版 16: FAIL(合わせられない)を足した。
+            case "NOZZLE" when parts.Length == 4 && parts[2] is "P" or "R" && parts[3] is "START" or "DONE" or "CHECK" or "FAIL" or "CANCEL":
                 var operation = parts[2] == "P" ? As100201Operation.NozzleP : As100201Operation.NozzleR;
                 result = parts[3] == "CANCEL"
                     ? new(line, As100201PanelCommandKind.NozzleCancel, operation, "", "") { PhaseButton = "" }
@@ -251,6 +257,7 @@ internal readonly record struct As100201PanelCommand(
                         {
                             "START" => As100201NozzleStep.Start,
                             "CHECK" => As100201NozzleStep.Checked,
+                            "FAIL" => As100201NozzleStep.Failed,
                             _ => As100201NozzleStep.Aligned
                         }
                     };
