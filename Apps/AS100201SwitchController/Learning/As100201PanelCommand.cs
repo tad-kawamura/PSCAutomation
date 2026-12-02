@@ -52,6 +52,7 @@ internal enum As100201NozzleStep
     Checked,
     // 「合わせられない」(版 16、2026-12-02 人の要望)。合わせてみたが合わなかった。起きたことだけを残す
     // (減磁かスペーサーかは次に選んだ操作の行で分かる)。ノズルの確認は済んだことにしない
+    // 版 17(2026-12-02、人の要望): ちょんちょんにも使う。ちょんちょんはしたので、「合わせた」と同じくノズルの確認を最初からにする
     Failed
 }
 
@@ -59,7 +60,7 @@ internal enum As100201NozzleStep
 // 2 画面目以降の選択と取消の確認はパネルの中で完結し、PC には確定した 1 行だけが届く。
 //   ACT:MAG / ACT:DEMAG:FULL|TAP / ACT:NOZZLE:P|R:START|DONE|CHECK(CHECK は版 9)・FAIL(版 16)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>(版 15)/ DONE / UNDO
 //   PHASE:PC1|PC2|PC3|CR1|CR2|CR3(位相3 は版 8) / VALVE / REMEASURE / STOP / ACT:NOZZLE:P|R:CANCEL
-//   ACT:DEMAG:TAP:START|DONE|CANCEL(版 11。ちょんちょんの合わせ始め・合わせた・戻る)
+//   ACT:DEMAG:TAP:START|DONE|CANCEL(版 11。ちょんちょんの合わせ始め・合わせた・戻る)・FAIL(版 17。合わせられない)
 //   JUDGE(版 13。判定ボタン)
 //   ACT:MAXFLOW:DONE(版 14。最大流量の確認の「確認した」。:MOVED は付かない)
 // 版 3(2026-11-13、人の指示): スペーサーは向きのあとに厚さ(箱の表示、mm。例 0.450)と、表示との差(μm。例 +2 / -1 / 0、
@@ -235,13 +236,19 @@ internal readonly record struct As100201PanelCommand(
                 return true;
             // 版 11(2026-12-01): ちょんちょんは合わせ始め(START)・合わせた(DONE)・戻る(CANCEL)。
             // 段階の無い ACT:DEMAG:TAP(版 10 まで)も上で読む(代わりのパネルなど。合わせた と同じく減磁を終えたものとして記録する)。
-            case "DEMAG" when parts.Length == 4 && parts[2] == "TAP" && parts[3] is "START" or "DONE" or "CANCEL":
+            // 版 17(2026-12-02): FAIL(合わせられない。波形を見てスペーサーなどを変えると決めた)を足した。
+            case "DEMAG" when parts.Length == 4 && parts[2] == "TAP" && parts[3] is "START" or "DONE" or "FAIL" or "CANCEL":
                 result = parts[3] == "CANCEL"
                     ? new(line, As100201PanelCommandKind.NozzleCancel, As100201Operation.Demagnetize, "", "ちょんちょん") { PhaseButton = "" }
                     : new(line, As100201PanelCommandKind.Operation, As100201Operation.Demagnetize, "", "ちょんちょん")
                     {
                         PhaseButton = "",
-                        NozzleStep = parts[3] == "START" ? As100201NozzleStep.Start : As100201NozzleStep.Aligned
+                        NozzleStep = parts[3] switch
+                        {
+                            "START" => As100201NozzleStep.Start,
+                            "FAIL" => As100201NozzleStep.Failed,
+                            _ => As100201NozzleStep.Aligned
+                        }
                     };
                 return true;
             // 版 9: CHECK(見ただけ。ノズルは動かしていない)を足した。

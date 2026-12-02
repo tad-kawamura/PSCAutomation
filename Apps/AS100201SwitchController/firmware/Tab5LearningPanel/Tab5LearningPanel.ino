@@ -125,13 +125,20 @@
 //   - ノズルの画面の下の段は「合わせた」「見ただけ」「合わせられない」「測り直す」の 4 つ
 //   - 12-02 に①の画面に足した「減磁が要るとき」はなくした(ノズルを合わせてみてから決めるので、入り口を 1 つにする)
 //
+// 版 17(2026-12-02、人の要望。SPEC_調整操作の記録.md「版 17 の変更」): ちょんちょんの画面にも「合わせられない」
+//   - ちょんちょんで合わせてみたが、波形を見てスペーサーなどを変えないと合わないと分かったときに押す(ACT:DEMAG:TAP:FAIL)。
+//     PC は「合わせた」と同じく測っていれば止めて保存し、減磁(ちょんちょん)の行(備考「合わせられない」)を書く。
+//     ちょんちょんはしたので、ノズルの確認(①②)は「合わせた」と同じく最初からになる
+//   - 押すと操作の画面へ進み、次の操作を選ぶ。台帳で「合わせられない → 次の操作」が原因と結果として並ぶ(人の意図)
+//   - ちょんちょんの画面の下の段は「ちょんちょんで合わせた」「合わせられない」「測り直す」の 3 つ(同じ幅)
+//
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
-//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:16 を返す(この道が今の道になる)
+//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:17 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
 //   パネル → PC  PHASE:PC1|PC2|PC3|CR1|CR2|CR3 / VALVE / REMEASURE / STOP(版 6。位相3 は版 8。返事 ACK は表示しない)
-//   パネル → PC  ACT:MAG / ACT:DEMAG:FULL / ACT:DEMAG:TAP:START|DONE|CANCEL(版 11)/ ACT:NOZZLE:P|R:START|DONE|CHECK|FAIL|CANCEL(CHECK は版 9、FAIL は版 16)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>(版 15)/ DONE / UNDO
+//   パネル → PC  ACT:MAG / ACT:DEMAG:FULL / ACT:DEMAG:TAP:START|DONE|FAIL|CANCEL(版 11。FAIL は版 17)/ ACT:NOZZLE:P|R:START|DONE|CHECK|FAIL|CANCEL(CHECK は版 9、FAIL は版 16)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>(版 15)/ DONE / UNDO
 //               操作の行には、後ろに :MOVED(測定中に動かした)が付くことがある(版 5。戻る CANCEL には付かない)
 //   パネル → PC  HOME / SELECT / NOZZLE:P / NOZZLE:R / DEMAG:TAP   画面の位置(1 画面目 / 操作を選んでいる途中 / ノズルの画面 /
 //               ちょんちょんの画面(版 11)。返事なし)
@@ -162,7 +169,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:16";  // 版 16。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:17";  // 版 17。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -246,7 +253,7 @@ enum ButtonId : uint8_t {
   B_NONE, B_MAG, B_DEMAG, B_NOZ_P, B_NOZ_R, B_SPC_P, B_SPC_R, B_DONE, B_UNDO,
   B_BACK, B_FULL, B_TAP, B_UP, B_DOWN, B_YES, B_NO,
   B_TAB, B_THICK, B_MOVED,
-  B_PHASE, B_VALVE, B_STOP, B_ALIGNED, B_REMEASURE, B_CHECKED, B_FAILED, B_TAP_DONE, B_DC,
+  B_PHASE, B_VALVE, B_STOP, B_ALIGNED, B_REMEASURE, B_CHECKED, B_FAILED, B_TAP_DONE, B_TAP_FAILED, B_DC,
   B_JUDGE, B_CLOSE, B_FLOW_DONE
 };
 
@@ -386,6 +393,7 @@ String describe(const String& line) {
   // 版 11: ちょんちょんの合わせ始め・合わせた・戻る。
   if (line == "ACT:DEMAG:TAP:START") return "減磁（ちょんちょん・合わせ始め）";
   if (line == "ACT:DEMAG:TAP:DONE") return "ちょんちょんで合わせた";
+  if (line == "ACT:DEMAG:TAP:FAIL") return "減磁（ちょんちょん・合わせられない）";   // 版 17
   if (line == "ACT:DEMAG:TAP:CANCEL") return "減磁（ちょんちょん・戻る）";
   if (line == "VALVE") return "バルブを動かす";
   if (line == "REMEASURE") return "測り直す";
@@ -713,7 +721,9 @@ void handleLine(Path from, const String& line) {
                                                                      : "次に、最大流量を確かめてください（PC → CR を続けて測る）");
     // 版 11: 減磁したとき(2026-12-01 から着磁・スペーサーも。番号を決め直したときも)は PC が確認を最初からにする。1 画面目は確認の画面になる。
     // 完了のあと(番号が無い。LAST:X:)は番号の案内が先に出るので、ここでは知らせない。
-    else if (wasDone && !nozzleChecksDone() && panelMode == 'L' && lastRecordKind != 'X')
+    // 版 17: 操作の画面にいるとき(ちょんちょんの「合わせられない」のあと、次の操作を選んでいる)は、
+    // 「次の操作を選んでください」を消さない(①からやり直すことはそちらにも書いてある)。
+    else if (wasDone && !nozzleChecksDone() && panelMode == 'L' && lastRecordKind != 'X' && screen != OPS)
       setMessage(MSG_INFO, "ノズルの確認からです", "着磁・減磁・スペーサーのあとは、ノズルの位置を P 側・R 側とも確かめ直してください");
     dirty = true;
     return;
@@ -823,7 +833,8 @@ void handleLine(Path from, const String& line) {
     // 版 16: 「合わせられない」のあとは操作の画面にいるので、次に何を選ぶかを言う。
     // ノズルの確認が済む前に着磁・減磁・スペーサーを記録したとき(「合わせられない」のあと)は、PC の NOZZLECHECK: で
     // 「確認からです」が出ないので、ここで言う。済んだあとは、続いて届く NOZZLECHECK:0:0 で今までどおり知らせる。
-    bool failed = target.startsWith("ACT:NOZZLE:") && target.indexOf(":FAIL") > 0;
+    // 版 17: ちょんちょんの「合わせられない」も同じ(ちょんちょんはしたので、PC は①を最初からにしている)。
+    bool failed = (target.startsWith("ACT:NOZZLE:") || target.startsWith("ACT:DEMAG:TAP:")) && target.indexOf(":FAIL") > 0;
     bool resetsChecks = target.startsWith("ACT:MAG") || target.startsWith("ACT:DEMAG:FULL") ||
                         target.startsWith("ACT:DEMAG:TAP:DONE") || target.startsWith("ACT:SPACER:");
     String detail = failed ? "着磁・減磁・スペーサーから次の操作を選んでください（記録するとノズルの確認（①）からやり直し）"
@@ -842,6 +853,8 @@ void handleLine(Path from, const String& line) {
     if (target.startsWith("ACT:DEMAG:TAP:START") && screen == TAP) screen = OPS;
     // 版 16: 「合わせられない」を断られたら、ノズルの画面へ戻す(PC はまだ合わせている)。
     if (target.startsWith("ACT:NOZZLE:") && target.indexOf(":FAIL") > 0 && screen == OPS) screen = NOZZLE;
+    // 版 17: ちょんちょんの「合わせられない」を断られたら、ちょんちょんの画面へ戻す。
+    if (target.startsWith("ACT:DEMAG:TAP:FAIL") && screen == OPS) screen = TAP;
     // 「バルブを動かす」を断られたら(シリアル番号が入っていない、など)、1 画面目へ戻す(2026-11-27 人の指摘)。
     if (target == "VALVE" && screen == OPS) screen = HOME;
     showRefusal(line.substring(4), target.length() ? "受け付けられませんでした" : "記録できませんでした");
@@ -1139,8 +1152,10 @@ void layoutButtons() {
     int y2 = contentTop + (ch + GAP) * 2;
     // 版 12: 発振器を 4 列の幅で並べ、右の列に DC のボタン(上の PC の段に DC+5V、下の CR の段に DC-5V。最大流量を見る)。
     addPhaseAndDcButtons(contentTop, leftW, ch);
+    // 版 17: 「合わせた」と「測り直す」の間に「合わせられない」(押すと操作の画面へ)。3 つを同じ幅で並べる。
     int cw = (leftW - GAP * (PHASE_PER_SIDE - 1)) / PHASE_PER_SIDE;
-    addButton(GAP, y2, cw * 2 + GAP, ch, B_TAP_DONE, "ちょんちょんで\n合わせた", C_DONE);
+    addButton(GAP, y2, cw, ch, B_TAP_DONE, "ちょんちょんで\n合わせた", C_DONE);
+    addButton(GAP + cw + GAP, y2, cw, ch, B_TAP_FAILED, "合わせ\nられない", C_UNDO);
     addButton(GAP + (cw + GAP) * 2, y2, leftW - (cw + GAP) * 2, ch, B_REMEASURE, "測り直す", C_BACK);
   } else if (screen == DEMAG || screen == SPACER) {
     int cw = (leftW - GAP) / 2;
@@ -1620,6 +1635,9 @@ void activate(const Button& b) {
     case B_CHECKED: sendOperation(String("ACT:NOZZLE:") + side + ":CHECK", HOME); break;
     // 合わせられない(版 16)。PC は測っていれば止めて保存し、確認は済んだことにしない。操作の画面へ(着磁・減磁・スペーサーを選ぶ)。
     case B_FAILED: sendOperation(String("ACT:NOZZLE:") + side + ":FAIL", OPS); break;
+    // ちょんちょんで合わせられない(版 17)。波形を見てスペーサーなどを変えると決めたとき。PC は測っていれば止めて保存し、
+    // 減磁(ちょんちょん)の行を書く(①は最初から)。操作の画面へ(次の操作を選ぶ)。
+    case B_TAP_FAILED: sendOperation("ACT:DEMAG:TAP:FAIL", OPS); break;
     case B_MAG:  sendOperation("ACT:MAG", HOME); break;
     // 測定中に動かした印の切り替え(版 5。版 6 で操作の画面へ移した)。
     // 版 7: 入れたあとに何をするかを下の帯に出す(2026-11-27 人の指摘「そのあと何をするのか分かりづらい」)。
