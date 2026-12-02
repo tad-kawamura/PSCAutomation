@@ -39,7 +39,8 @@ internal sealed class As100201PanelProtocol : IDisposable
     //   Tab5 は①が両方済んで②が 0 の間、1 画面目の代わりに②を出す(画面の位置は HOME のまま)。「確認した」は ACT:MAXFLOW:DONE、
     //   PC は読んだ結果を MAXFLOW:<…>(As100201MaxFlowResult.PanelLine)で返す。判定・確認したは、測っていなくても
     //   直前の記録が止めた測定ならその xdt を読む(Tab5 は LAST:M のとき押せる)。
-    public const int PanelVersion = 14;
+    // 版 15(2026-12-01): スペーサーの表示との差をやめ、外した厚さを選ぶ(ACT:SPACER:<側>:<向き>:<入れた厚さ>:<外した厚さ>)。
+    public const int PanelVersion = 15;
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null

@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace PSCAutomation.Apps.AS100201SwitchController;
 
 internal enum As100201PanelCommandKind
@@ -56,22 +54,21 @@ internal enum As100201NozzleStep
 
 // タッチパネル(M5Stack Tab5)から届く確定済みの 1 行(SPEC_調整操作の記録.md「タッチパネルとのやり取り」「版 6 の変更」)。
 // 2 画面目以降の選択と取消の確認はパネルの中で完結し、PC には確定した 1 行だけが届く。
-//   ACT:MAG / ACT:DEMAG:FULL|TAP / ACT:NOZZLE:P|R:START|DONE|CHECK(CHECK は版 9)/ ACT:SPACER:P|R:UP|DOWN:<厚さ>:<差> / DONE / UNDO
+//   ACT:MAG / ACT:DEMAG:FULL|TAP / ACT:NOZZLE:P|R:START|DONE|CHECK(CHECK は版 9)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>(版 15)/ DONE / UNDO
 //   PHASE:PC1|PC2|PC3|CR1|CR2|CR3(位相3 は版 8) / VALVE / REMEASURE / STOP / ACT:NOZZLE:P|R:CANCEL
 //   ACT:DEMAG:TAP:START|DONE|CANCEL(版 11。ちょんちょんの合わせ始め・合わせた・戻る)
 //   JUDGE(版 13。判定ボタン)
 //   ACT:MAXFLOW:DONE(版 14。最大流量の確認の「確認した」。:MOVED は付かない)
 // 版 3(2026-11-13、人の指示): スペーサーは向きのあとに厚さ(箱の表示、mm。例 0.450)と、表示との差(μm。例 +2 / -1 / 0、
 // 測っていなければ NA)を選ぶ。台帳に書く言葉(操作・方向・程度・厚さ)はここで決める。スペーサーの差は「程度」の列に書く。
+// 版 15(2026-12-01、人の決定): 表示との差はミクロン単位で簡易に測れないのでやめ、代わりに外した厚さ(箱の表示)を選ぶ。
+// 行は ACT:SPACER:<側>:<向き>:<入れた厚さ>:<外した厚さ>。入れた厚さは今までどおり「厚さ」、外した厚さは「外した厚さ」の列に書き、「程度」は空。
 // 版 5(2026-11-26、人の決定): 操作の行(ACT:、戻るを除く)の後ろに :MOVED(測定中に動かした)が付くことがある。
 // 版 6(2026-11-27、人の承認): Arduino のスイッチを Tab5 にまとめた(発振器・バルブを動かす・測り直す・測定停止)。
 // ノズルは方向(近づける / 離す)をやめ、合わせ始め(START)と合わせた(DONE)にした。パネルに触れた合図(HOLD)はなくした。
 internal readonly record struct As100201PanelCommand(
     string Line, As100201PanelCommandKind Kind, As100201Operation? Operation, string Direction, string Degree, string Thickness = "")
 {
-    // 表示との差として受け付ける範囲(μm)。パネルが出すのは ±3 程度だが、パネル側の選択肢を広げても PC を直さなくてよいようにする。
-    public const int MaxThicknessDifferenceMicrometers = 50;
-    public const string NotMeasured = "NA";
     // 版 5(2026-11-26): 「測定中に動かした」の印。操作の行の後ろに付く(例 ACT:SPACER:P:UP:0.450:NA:MOVED)。
     public const string MovedSuffix = ":MOVED";
     public const string MovedText = "測定中に動かした";
@@ -90,6 +87,9 @@ internal readonly record struct As100201PanelCommand(
     public As100201NozzleStep NozzleStep { get; init; }
     // 発振器のボタン(PC1 / PC2 / CR1 / CR2)。Phase 以外は空。
     public string PhaseButton { get; init; } = "";
+
+    // スペーサーで外した厚さ(箱の表示 mm。版 15)。スペーサー以外は空。
+    public string RemovedThickness { get; init; } = "";
 
     // 押されたボタンのノズルの側(ノズルの行・戻るのとき 'P' / 'R'。それ以外は null)。
     public char? NozzleSide => Operation switch
@@ -134,7 +134,7 @@ internal readonly record struct As100201PanelCommand(
         _ => throw new InvalidOperationException("発振器のボタンの行ではありません: " + Line)
     };
 
-    // ログに出す名前。例: 「ノズル P 側（合わせ始め）」「スペーサー R 側（上げる・0.450・差+2μm）」「減磁（しっかり）」「PC 位相1」
+    // ログに出す名前。例: 「ノズル P 側（合わせ始め）」「スペーサー R 側（下げる・0.550→0.540）」「減磁（しっかり）」「PC 位相1」
     public string DisplayName
     {
         get
@@ -157,11 +157,15 @@ internal readonly record struct As100201PanelCommand(
             // 減磁(版 11 のちょんちょん)は程度を先に書く(例「減磁（ちょんちょん・合わせ始め）」)。
             string[] parts = Operation == As100201Operation.Demagnetize
                 ? [Degree, NozzleStepText, Moved ? MovedText : ""]
-                : [NozzleStepText, Direction, Thickness, Degree, Moved ? MovedText : ""];
+                : [NozzleStepText, Direction, ThicknessText(RemovedThickness, Thickness), Degree, Moved ? MovedText : ""];
             string details = string.Join("・", parts.Where(s => s.Length > 0));
             return details.Length == 0 ? name : $"{name}（{details}）";
         }
     }
+
+    // スペーサーの厚さの説明(版 15)。外した厚さがあれば「0.550→0.540」、なければ入れた厚さだけ(版 14 までの行)。
+    public static string ThicknessText(string removed, string inserted) =>
+        removed.Length > 0 && inserted.Length > 0 ? $"{removed}→{inserted}" : inserted;
 
     public static string PhaseDisplayName(string button) => button switch
     {
@@ -251,11 +255,12 @@ internal readonly record struct As100201PanelCommand(
                         }
                     };
                 return true;
+            // 版 15: 5 つ目は入れた厚さ、6 つ目は外した厚さ(版 14 までの表示との差 NA / +2 などは受け付けない)。
             case "SPACER" when parts.Length == 6 && parts[2] is "P" or "R" && parts[3] is "UP" or "DOWN" &&
-                IsThickness(parts[4]) && TryDescribeDifference(parts[5], out string difference):
+                IsThickness(parts[4]) && IsThickness(parts[5]):
                 result = new(line, As100201PanelCommandKind.Operation,
                     parts[2] == "P" ? As100201Operation.SpacerP : As100201Operation.SpacerR,
-                    parts[3] == "UP" ? "上げる" : "下げる", difference, parts[4]) { PhaseButton = "" };
+                    parts[3] == "UP" ? "上げる" : "下げる", "", parts[4]) { PhaseButton = "", RemovedThickness = parts[5] };
                 return true;
             default:
                 return false;
@@ -266,20 +271,4 @@ internal readonly record struct As100201PanelCommand(
     private static bool IsThickness(string text) =>
         text.Length == 5 && char.IsAsciiDigit(text[0]) && text[1] == '.' &&
         char.IsAsciiDigit(text[2]) && char.IsAsciiDigit(text[3]) && char.IsAsciiDigit(text[4]);
-
-    // 表示との差(μm)。NA(測っていない)・0・+n・-n。台帳の「程度」の列に書く言葉にする。
-    private static bool TryDescribeDifference(string text, out string description)
-    {
-        description = "";
-        if (text == NotMeasured)
-        {
-            description = "差未測定";
-            return true;
-        }
-        if (text.Length == 0 || (text != "0" && text[0] is not ('+' or '-'))) return false;
-        if (!int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int value) ||
-            Math.Abs(value) > MaxThicknessDifferenceMicrometers || (value == 0 && text != "0")) return false;
-        description = value == 0 ? "差0μm" : $"差{value:+0;-0}μm";
-        return true;
-    }
 }

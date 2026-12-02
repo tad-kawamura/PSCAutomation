@@ -112,11 +112,11 @@ internal sealed class As100201VirtualPanelLink : IAs100201SerialLink
             foreach (string step in new[] { "START", "DONE", "CHECK", "CANCEL" })   // CHECK(見ただけ)は版 9
                 lines.Add($"ACT:NOZZLE:{side}:{step}");
         lines.Add("REMEASURE");
-        // スペーサーは厚さと差の組み合わせが多いので、ここでは既定の厚さ・差「測っていない」で並べ、
-        // 画面の「厚さ」「差」の選択で WithSpacer に差し替えて送る。
+        // スペーサーは厚さの組み合わせが多いので、ここでは入れた厚さ・外した厚さとも既定の厚さで並べ、
+        // 画面の「入れた」「外した」の選択で WithSpacer に差し替えて送る(版 15。版 14 までは厚さと差)。
         foreach (string side in new[] { "P", "R" })
             foreach (string direction in new[] { "UP", "DOWN" })
-                lines.Add($"ACT:SPACER:{side}:{direction}:{As100201SpacerCatalog.DefaultThickness}:{As100201PanelCommand.NotMeasured}");
+                lines.Add($"ACT:SPACER:{side}:{direction}:{As100201SpacerCatalog.DefaultThickness}:{As100201SpacerCatalog.DefaultThickness}");
         lines.Add("DONE");
         lines.Add("UNDO");
         lines.Add("STOP");
@@ -125,11 +125,11 @@ internal sealed class As100201VirtualPanelLink : IAs100201SerialLink
         return lines.Select(As100201PanelCommand.Parse).ToList();
     }
 
-    // スペーサーの行の厚さと差を差し替える。スペーサー以外はそのまま。
-    public static As100201PanelCommand WithSpacer(As100201PanelCommand command, string thickness, string difference)
+    // スペーサーの行の入れた厚さと外した厚さを差し替える(版 15)。スペーサー以外はそのまま。
+    public static As100201PanelCommand WithSpacer(As100201PanelCommand command, string thickness, string removedThickness)
     {
         if (command.Operation is not (As100201Operation.SpacerP or As100201Operation.SpacerR)) return command;
         string[] parts = command.Line.Split(':');
-        return As100201PanelCommand.Parse($"ACT:SPACER:{parts[2]}:{parts[3]}:{thickness}:{difference}");
+        return As100201PanelCommand.Parse($"ACT:SPACER:{parts[2]}:{parts[3]}:{thickness}:{removedThickness}");
     }
 }

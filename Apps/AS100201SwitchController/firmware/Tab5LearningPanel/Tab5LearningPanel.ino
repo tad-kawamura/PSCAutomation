@@ -114,13 +114,18 @@
 //     分かっても、それまで①から減磁を記録できなかった(SN207 の次の個体)。押すと減磁の画面(しっかり・ちょんちょん)へ進み、
 //     記録すると PC が①②を最初からにする(今までどおり)。減磁の画面・ちょんちょんの画面の「戻る」と、ちょんちょんを断られたときは①へ
 //
+// 版 15(2026-12-01、人の決定と承認。SPEC_調整操作の記録.md「版 15 の変更」): スペーサーで外した厚さも残す
+//   - 上げる / 下げる のあと、外した厚さ → 入れた厚さ の 2 ページ(並びは今までの厚さのページと同じ。タブの段の左の端に札
+//     「外した」(黄色)「入れた」(白))。入れた厚さを選んだ時点で ACT:SPACER:<P|R>:<UP|DOWN>:<入れた厚さ>:<外した厚さ> を送る
+//   - 表示との差(μm)のページはなくした(ミクロン単位の差は簡易に測れないため)。「戻る」は 1 つ前のページへ
+//
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
-//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:14 を返す(この道が今の道になる)
+//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:15 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
 //   パネル → PC  PHASE:PC1|PC2|PC3|CR1|CR2|CR3 / VALVE / REMEASURE / STOP(版 6。位相3 は版 8。返事 ACK は表示しない)
-//   パネル → PC  ACT:MAG / ACT:DEMAG:FULL / ACT:DEMAG:TAP:START|DONE|CANCEL(版 11)/ ACT:NOZZLE:P|R:START|DONE|CHECK|CANCEL(CHECK は版 9)/ ACT:SPACER:P|R:UP|DOWN:<厚さ>:<差> / DONE / UNDO
+//   パネル → PC  ACT:MAG / ACT:DEMAG:FULL / ACT:DEMAG:TAP:START|DONE|CANCEL(版 11)/ ACT:NOZZLE:P|R:START|DONE|CHECK|CANCEL(CHECK は版 9)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>(版 15)/ DONE / UNDO
 //               操作の行には、後ろに :MOVED(測定中に動かした)が付くことがある(版 5。戻る CANCEL には付かない)
 //   パネル → PC  HOME / SELECT / NOZZLE:P / NOZZLE:R / DEMAG:TAP   画面の位置(1 画面目 / 操作を選んでいる途中 / ノズルの画面 /
 //               ちょんちょんの画面(版 11)。返事なし)
@@ -151,7 +156,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:14";  // 版 14。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:15";  // 版 15。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -171,10 +176,11 @@ const int SPACER_TABS = 3;
 // 2026-11-19 に 7 列を Tab5 で試したら数字が窮屈で読みにくかった(人)。5 列に戻し、厚さのページの題名をなくして
 // 空いた高さでボタンを高くした(人の決定)。
 const int SPACER_COLUMNS = 5;
+// ç 15: åãã®ãã¼ã¸ã®ã¿ãã®æ®µã®å·¦ã®ç«¯ã«åºãæ­(ãå¤ããããå¥ããã)ã®å¹ã
+const int SPACER_PICK_LABEL_W = 130;
 
-// 表示との差(μm)の選択肢。だいたい ±3μm 違うとのこと(人の話)。広げるときはここだけ直す(PC は ±50 まで受け付ける)。
-static const char* const SPACER_DIFFS[] = {"-3", "-2", "-1", "0", "+1", "+2", "+3"};
-const int SPACER_DIFF_COUNT = sizeof(SPACER_DIFFS) / sizeof(SPACER_DIFFS[0]);
+// 版 15(2026-12-01、人の決定): 表示との差(μm)のページはやめた(ミクロン単位の差は簡易に測れない)。
+// 代わりに、外した厚さを同じ並びのページで選ぶ。
 
 // Wi-Fi(Tab5 が親機)。名前とパスワードはここにだけ書く(2026-11-13、AI の仮決め)。変えたら書き込み直し、
 // PC の子機の Wi-Fi の登録もし直す。IP とポートは PC 側 As100201PanelNetworkSettings と揃える。
@@ -224,12 +230,13 @@ uint16_t C_BG, C_HEADER, C_TEXT, C_SUBTEXT, C_OP, C_DONE, C_UNDO, C_BACK, C_SELE
 // 版 11: TAP(ちょんちょんで合わせる画面。ノズルの画面と同じく測定できる)を足した。
 // 版 13: RESULT(判定の結果の画面)を足した。
 // 版 14: FLOW_RESULT(最大流量の確認の結果の画面)を足した。②そのものは HOME の代わりに出す(maxFlowGateShown)。
-enum Screen : uint8_t { HOME, OPS, DEMAG, NOZZLE, TAP, SPACER, SPACER_PICK, SPACER_DIFF, UNDO_CONFIRM, RESULT, FLOW_RESULT };
+// 版 15: SPACER_DIFF(表示との差)をなくした。SPACER_PICK は外した厚さ・入れた厚さの 2 ページに使う(spacerPickRemoved)。
+enum Screen : uint8_t { HOME, OPS, DEMAG, NOZZLE, TAP, SPACER, SPACER_PICK, UNDO_CONFIRM, RESULT, FLOW_RESULT };
 
 enum ButtonId : uint8_t {
   B_NONE, B_MAG, B_DEMAG, B_NOZ_P, B_NOZ_R, B_SPC_P, B_SPC_R, B_DONE, B_UNDO,
   B_BACK, B_FULL, B_TAP, B_UP, B_DOWN, B_YES, B_NO,
-  B_TAB, B_THICK, B_DIFF, B_NOT_MEASURED, B_MOVED,
+  B_TAB, B_THICK, B_MOVED,
   B_PHASE, B_VALVE, B_STOP, B_ALIGNED, B_REMEASURE, B_CHECKED, B_TAP_DONE, B_DC,
   B_JUDGE, B_CLOSE, B_FLOW_DONE
 };
@@ -257,7 +264,10 @@ Screen screen = HOME;
 char side = 'P';         // ノズル・スペーサーの P / R
 bool spacerUp = true;    // スペーサーの向き(上げる / 下げる)
 int spacerTab = 1;       // 厚さのページで開いているタブ(初めは 0.4 台)
-int spacerIndex = -1;    // 選んだ厚さ(SPACER_THICKNESSES の番号。まだなら -1)
+int spacerIndex = -1;    // 選んだ(入れた)厚さ(SPACER_THICKNESSES の番号。まだなら -1)
+// 版 15: 厚さのページが「外した厚さ」(true)か「入れた厚さ」(false)か。外した厚さの番号(まだなら -1)。
+bool spacerPickRemoved = true;
+int removedIndex = -1;
 // 関数(spacerTabOf など)は Path の宣言より後に書く。Arduino が最初の関数の前に関数の宣言を自動で入れるため、
 // ここより前に関数があると、Path を使う関数の宣言が Path より前に入ってコンパイルできない。
 
@@ -1125,12 +1135,16 @@ void layoutButtons() {
       addButton(GAP + cw + GAP, contentTop, cw, h, B_DOWN, "下げる", C_OP);
     }
   } else if (screen == SPACER_PICK) {
-    // 上段: タブ(0.2・0.3 台 / 0.4 台 / 0.5 台〜)。下段: そのタブの厚さ(選ぶと差のページへ)。前回選んだ厚さは色を変える。
+    // 上段: タブ(0.2・0.3 台 / 0.4 台 / 0.5 台〜)。下段: そのタブの厚さ。前回選んだ厚さは色を変える。
     // 題名は出さず(2026-11-19、人の決定)、タブを題名の位置から始めて厚さのボタンを高くする。
+    // 版 15: 外した厚さ → 入れた厚さ の 2 ページ。タブの段の左の端に札「外した」「入れた」を出す(drawSpacerPickLabel)。
+    // 色を変えるのは、外した厚さのページでは前回入れた厚さ、入れた厚さのページではいま選んだ外した厚さ(替える前と同じを選ばない目安)。
     const int tabH = 80;
-    int tabW = (leftW - GAP * (SPACER_TABS - 1)) / SPACER_TABS;
+    const int labelW = SPACER_PICK_LABEL_W;
+    int tabW = (leftW - labelW - GAP * SPACER_TABS) / SPACER_TABS;
     for (int t = 0; t < SPACER_TABS; ++t)
-      addButton(GAP + (tabW + GAP) * t, top, tabW, tabH, B_TAB, SPACER_TAB_LABELS[t], C_UNSELECTED, t == spacerTab, t);
+      addButton(GAP + labelW + GAP + (tabW + GAP) * t, top, tabW, tabH, B_TAB, SPACER_TAB_LABELS[t], C_UNSELECTED, t == spacerTab, t);
+    int marked = spacerPickRemoved ? spacerIndex : removedIndex;
     int count = 0;
     for (int i = 0; i < SPACER_COUNT; ++i) if (spacerTabOf(i) == spacerTab) ++count;
     const int gridGap = 12;
@@ -1144,18 +1158,9 @@ void layoutButtons() {
       if (spacerTabOf(i) != spacerTab) continue;
       int col = n % SPACER_COLUMNS, row = n / SPACER_COLUMNS;
       addButton(GAP + (cellW + gridGap) * col, gridTop + (cellH + gridGap) * row, cellW, cellH,
-                B_THICK, SPACER_THICKNESSES[i], C_OP, i == spacerIndex, i);
+                B_THICK, SPACER_THICKNESSES[i], C_OP, i == marked, i);
       ++n;
     }
-  } else if (screen == SPACER_DIFF) {
-    // 上段: 表示との差(μm)。下段: 測っていない。どれも押すと記録。
-    const int gridGap = 12;
-    int cw = (leftW - gridGap * (SPACER_DIFF_COUNT - 1)) / SPACER_DIFF_COUNT;
-    int h = 170;
-    for (int d = 0; d < SPACER_DIFF_COUNT; ++d)
-      addButton(GAP + (cw + gridGap) * d, contentTop + 40, cw, h, B_DIFF, SPACER_DIFFS[d], C_OP, false, d);
-    int naTop = contentTop + 40 + h + GAP;
-    addButton(GAP, naTop, leftW, bottom - naTop, B_NOT_MEASURED, "測っていない", C_BACK);
   } else if (screen == UNDO_CONFIRM) {
     int cw = (leftW - GAP) / 2;
     int h = 220;
@@ -1167,7 +1172,8 @@ void layoutButtons() {
 // 押せるのは、PC の確認を受けていて、返事待ちでも PC の処理中でもないときだけ。戻る・いいえ・スペーサーの向き・タブ・厚さ・印は
 // 送らない(次のページへ進むだけ)のでいつでも押せる。ただしノズルの画面の「戻る」は合わせ始めを取り消す行を送る(版 6)。
 bool buttonEnabled(const Button& b) {
-  bool sends = !(b.id == B_NO || b.id == B_UP || b.id == B_DOWN || b.id == B_TAB || b.id == B_THICK || b.id == B_MOVED ||
+  // ç 15: å¥ããåãã®ãã¿ã³ã¯è¨é²ãéãã®ã§ãå¤ããåãã®ãã¼ã¸ã®ã¨ãã ãéããªãå´ã
+  bool sends = !(b.id == B_NO || b.id == B_UP || b.id == B_DOWN || b.id == B_TAB || (b.id == B_THICK && spacerPickRemoved) || b.id == B_MOVED ||
                  b.id == B_CLOSE || (b.id == B_BACK && !aligningScreen()));
   if (!sends) return true;
   // 取消の「はい」は、PC から今の取消の対象が届いていて、取り消せるものがあるときだけ(版 5)。
@@ -1498,14 +1504,8 @@ void drawScreen() {
   else if (screen == NOZZLE) drawTitle(String(side) + " 側の立ち上がりを合わせています");
   else if (screen == TAP) drawTitle("ちょんちょんで減磁しています（波形を見ながら）");   // 版 11
   else if (screen == RESULT) drawResult();   // 版 13
-  else if (screen == SPACER_DIFF) {   // SPACER_PICK は題名を出さない(2026-11-19、人の決定)
-    drawTitle(String("スペーサー ") + side + " 側・" + (spacerUp ? "上げる" : "下げる") + "・" +
-              (spacerIndex >= 0 ? SPACER_THICKNESSES[spacerIndex] : "?") + moved);
-    M5.Display.setFont(&fonts::lgfxJapanGothicP_32);
-    M5.Display.setTextColor(C_SUBTEXT);
-    M5.Display.setTextDatum(middle_left);
-    M5.Display.drawString("表示との差（μm）を押すと記録します", GAP, HEADER_H + GAP + 30 + 60);
-  } else if (screen == UNDO_CONFIRM) {
+  else if (screen == SPACER_PICK) drawSpacerPickLabel();   // 題名は出さない(2026-11-19、人の決定)。版 15: 札だけ
+  else if (screen == UNDO_CONFIRM) {
     drawTitle("取消");
     M5.Display.setFont(&fonts::lgfxJapanGothicP_40);
     M5.Display.setTextColor(C_TEXT);
@@ -1563,10 +1563,20 @@ int hitTest(int x, int y) {
   return -1;
 }
 
-void sendSpacer(const char* diff) {
-  if (spacerIndex < 0) return;
+// 版 15: ACT:SPACER:<側>:<向き>:<入れた厚さ>:<外した厚さ>。入れた厚さを選んだ時点で送る。
+void sendSpacer() {
+  if (spacerIndex < 0 || removedIndex < 0) return;
   sendOperation(String("ACT:SPACER:") + side + ":" + (spacerUp ? "UP" : "DOWN") + ":" +
-                SPACER_THICKNESSES[spacerIndex] + ":" + diff, HOME);
+                SPACER_THICKNESSES[spacerIndex] + ":" + SPACER_THICKNESSES[removedIndex], HOME);
+}
+
+// 厚さのページの札(版 15)。タブの段の左の端に「外した」「入れた」。外した厚さのページは黄色、入れた厚さのページは白。
+void drawSpacerPickLabel() {
+  M5.Display.setFont(&fonts::lgfxJapanGothicP_36);
+  M5.Display.setTextSize(1.0f);
+  M5.Display.setTextColor(spacerPickRemoved ? C_MSG_WARN_TEXT : C_TEXT);
+  M5.Display.setTextDatum(middle_center);
+  M5.Display.drawString(spacerPickRemoved ? "外した" : "入れた", GAP + SPACER_PICK_LABEL_W / 2, HEADER_H + GAP + 40);
 }
 
 void activate(const Button& b) {
@@ -1621,8 +1631,10 @@ void activate(const Button& b) {
       // 版 11: ちょんちょんの画面の「戻る」も押し間違い: 合わせ始めを取り消して操作の画面へ。
       // 2026-12-02: ①から減磁に入ったとき(ノズルの確認が済む前)は①へ。
       if (screen == TAP) { sendCommand("ACT:DEMAG:TAP:CANCEL", nozzleReturnScreen()); break; }
-      // 厚さ・差のページは 1 つ前のページへ。減磁・スペーサーは操作の画面へ(版 6。減磁は①から入ったなら①へ)。操作の画面は 1 画面目へ。
-      screen = screen == SPACER_DIFF ? SPACER_PICK : screen == SPACER_PICK ? SPACER
+      // 厚さのページは 1 つ前のページへ(版 15: 入れた厚さ → 外した厚さ → 向き)。減磁・スペーサーは操作の画面へ
+      // (版 6。減磁は①から入ったなら①へ)。操作の画面は 1 画面目へ。
+      if (screen == SPACER_PICK && !spacerPickRemoved) { spacerPickRemoved = true; break; }
+      screen = screen == SPACER_PICK ? SPACER
              : screen == DEMAG ? nozzleReturnScreen() : screen == SPACER ? OPS : HOME;
       break;
     case B_NO:    screen = HOME; break;
@@ -1633,12 +1645,17 @@ void activate(const Button& b) {
     case B_DOWN:
       spacerUp = b.id == B_UP;
       if (spacerIndex >= 0) spacerTab = spacerTabOf(spacerIndex);   // 前回の厚さのタブを開く
+      spacerPickRemoved = true;   // 版 15: まず外した厚さ
+      removedIndex = -1;
       screen = SPACER_PICK;
       break;
     case B_TAB:   spacerTab = b.value; break;
-    case B_THICK: spacerIndex = b.value; screen = SPACER_DIFF; break;
-    case B_DIFF:  sendSpacer(SPACER_DIFFS[b.value]); break;
-    case B_NOT_MEASURED: sendSpacer("NA"); break;
+    case B_THICK:
+      // 版 15: 外した厚さを選んだら入れた厚さのページへ(同じタブのまま)。入れた厚さを選んだら記録する。
+      if (spacerPickRemoved) { removedIndex = b.value; spacerPickRemoved = false; break; }
+      spacerIndex = b.value;
+      sendSpacer();
+      break;
     case B_YES:   sendCommand("UNDO", HOME); break;
     default: return;
   }

@@ -521,6 +521,7 @@ internal sealed class As100201LearningSession
             Direction = command.Direction,
             Degree = command.Degree,
             Thickness = command.Thickness,
+            RemovedThickness = command.RemovedThickness,
             File = file,
             Note = string.Join("、", notes)
         };
@@ -645,6 +646,7 @@ internal sealed class As100201LearningSession
                 Direction = target.Row.Direction,
                 Degree = target.Row.Degree,
                 Thickness = target.Row.Thickness,
+                RemovedThickness = target.Row.RemovedThickness,
                 Note = "取消の対象: " + target.Description
             };
         if (!TryWrite("取消の行", row, out string nak)) return nak;
@@ -789,7 +791,7 @@ internal sealed record As100201UndoTarget(As100201LedgerRow Row, bool Measuremen
         {
             string time = Row.Time.ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
             if (IsMeasurement) return $"{time} {(Row.Side.Length == 0 ? "側なし" : Row.Side)}";
-            string details = string.Join("・", new[] { Label, Row.Direction, Row.Thickness, Row.Degree }.Where(s => s.Length > 0));
+            string details = string.Join("・", new[] { Label, Row.Direction, As100201PanelCommand.ThicknessText(Row.RemovedThickness, Row.Thickness), Row.Degree }.Where(s => s.Length > 0));
             return $"{time} {Row.Operation}" + (details.Length == 0 ? "" : $"（{details}）");
         }
     }
