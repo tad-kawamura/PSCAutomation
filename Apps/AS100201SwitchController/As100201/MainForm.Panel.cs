@@ -295,6 +295,15 @@ internal sealed partial class MainForm : Form
                 StopWaveformOutput(command.DisplayName);
                 if (IsLearningMode) AfterLearningChange();
                 break;
+            case As100201PanelCommandKind.Pause:
+                // 一時停止(版 18、2026-12-02 人の要望と選択)。「バルブを動かす」と同じ止め方(測っていれば止めて保存し、指令信号も止める)。
+                // 台帳にほかの行は書かず、合わせている途中・①②も変えない。番号が無くても受け付ける(止めるだけなので)。
+                // 再開は発振器のボタン(StartWithPhaseAsync が出力を ON に戻す)。
+                _panel.TrySend(As100201PanelProtocol.Ack(command));
+                StopForPanel(command, As100201LearningSession.StopByPause);
+                StopWaveformOutput(command.DisplayName);
+                if (IsLearningMode) AfterLearningChange();
+                break;
             case As100201PanelCommandKind.Judge:
                 HandlePanelJudge(command);
                 break;

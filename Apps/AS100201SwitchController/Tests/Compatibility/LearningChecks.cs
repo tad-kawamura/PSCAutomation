@@ -45,11 +45,11 @@ internal static class LearningChecks
         link.LineSent += sent.Add;
 
         // 並べる行は全部パネルの行として読め、重複がない(版 11: 発振器 6・バルブを動かす・着磁 1・減磁 4(しっかり・ちょんちょん 3)・ノズル 8・測り直す・
-        // スペーサー 4・完了・取消・測定停止・判定(版 13)・最大流量の確認(版 14))。
+        // スペーサー 4・完了・取消・測定停止・判定(版 13)・最大流量の確認(版 14)・一時停止(版 18))。
         var lines = As100201VirtualPanelLink.AllCommands.Select(c => c.Line).ToList();
-        Check(lines.Count == 35 && lines.Distinct().Count() == 35 && lines.Contains("ACT:NOZZLE:P:FAIL") && lines.Contains("ACT:DEMAG:TAP:FAIL") && lines.Contains("JUDGE") && lines.Contains("ACT:MAXFLOW:DONE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:0.450") &&
+        Check(lines.Count == 36 && lines.Distinct().Count() == 36 && lines.Contains("PAUSE") && lines.Contains("ACT:NOZZLE:P:FAIL") && lines.Contains("ACT:DEMAG:TAP:FAIL") && lines.Contains("JUDGE") && lines.Contains("ACT:MAXFLOW:DONE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:0.450") &&
             lines[0] == "PHASE:PC1" && lines.Contains("VALVE") && lines.Contains("REMEASURE") &&
-            lines[^5] == "DONE" && lines[^4] == "UNDO" && lines[^3] == "STOP" && lines[^2] == "JUDGE" && lines[^1] == "ACT:MAXFLOW:DONE", "virtual panel command list");
+            lines[^6] == "DONE" && lines[^5] == "UNDO" && lines[^4] == "STOP" && lines[^3] == "JUDGE" && lines[^2] == "ACT:MAXFLOW:DONE" && lines[^1] == "PAUSE", "virtual panel command list");
         Check(!link.Press("ACT:MAG") && received.Count == 0, "pressed before connection");
 
         await panel.VerifyAsync();
@@ -156,6 +156,8 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("VALVE", out c) && c.Kind == As100201PanelCommandKind.Valve && c.DisplayName == "バルブを動かす", "VALVE");
         Check(As100201PanelCommand.TryParse("REMEASURE", out c) && c.Kind == As100201PanelCommandKind.Remeasure && c.DisplayName == "測り直す", "REMEASURE");
         Check(As100201PanelCommand.TryParse("STOP", out c) && c.Kind == As100201PanelCommandKind.Stop && c.DisplayName == "測定停止", "STOP");
+        Check(As100201PanelCommand.TryParse("PAUSE", out c) && c.Kind == As100201PanelCommandKind.Pause && c.DisplayName == "一時停止" &&
+            !As100201PanelCommand.TryParse("PAUSE:MOVED", out _), "PAUSE (v18)");
         // スペーサーは向き・入れた厚さ・外した厚さ(どちらも箱の表示。版 15)。「程度」は空(版 14 までは表示との差)。
         Check(As100201PanelCommand.TryParse("ACT:SPACER:R:DOWN:0.540:0.550", out c) && c.Operation == As100201Operation.SpacerR && c.Direction == "下げる" &&
             c.Thickness == "0.540" && c.RemovedThickness == "0.550" && c.Degree == "" && c.DisplayName == "スペーサー R 側（下げる・0.550→0.540）", "SPACER R DOWN 0.550 -> 0.540");
@@ -208,7 +210,9 @@ internal static class LearningChecks
         // 版 15(2026-12-01、スペーサーで外した厚さ。ACT:SPACER の 6 つ目が変わった)。版 14 までのスケッチは書き込み直しを求める。
         // 版 16(2026-12-02、ノズルの「合わせられない」)。版 15 までのスケッチは書き込み直しを求める。
         // 版 17(2026-12-02、ちょんちょんの「合わせられない」)。版 16 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:17") is null, "panel version 17 rejected");
+        // 版 18(2026-12-02、上の帯の一時停止 PAUSE)。版 17 までのスケッチは書き込み直しを求める。
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:18") is null, "panel version 18 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:17")?.Contains("版 17") == true, "panel version 17 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:16")?.Contains("版 16") == true, "panel version 16 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:15")?.Contains("版 15") == true, "panel version 15 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:14")?.Contains("版 14") == true, "panel version 14 accepted");
@@ -468,7 +472,7 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE", out var c) && c.Kind == As100201PanelCommandKind.MaxFlowCheck &&
             c.Operation == As100201Operation.MaxFlow && c.DisplayName == "最大流量を確認した" &&
             !As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE:MOVED", out _) && !As100201PanelCommand.TryParse("ACT:MAXFLOW:START", out _), "MAXFLOW line");
-        Check(As100201PanelProtocol.PanelVersion == 17 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 17");
+        Check(As100201PanelProtocol.PanelVersion == 18 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 18");
 
         // 高い・合う・低い: 判定と同じ模擬の波形(PC +30 mA で 3.90、CR -30 mA で 5.13〜5.14 L/min)。
         var current = new List<double>();
@@ -911,6 +915,32 @@ internal static class LearningChecks
         Check(s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE" && ledger.Rows[^1].Note.Contains("減磁 の合わせた なし") && !s.AligningTap,
             "done while tapping: " + ledger.Rows[^1].Note);
         Pass("tap demag (v11): START / DONE / CANCEL rows (degree ちょんちょん), measurements inside the work, DONE and FULL reset the nozzle checks (undo restores, GOTO:DEMAG:TAP), MAG / spacer also reset (2026-12-01 pm), nozzle does not, done while tapping noted, FAIL (v17) resets like DONE and undo reopens");
+        PauseChecks();
+    }
+
+    // 版 18(2026-12-02、人の要望と選択): 一時停止。PAUSE は ACK だけで台帳に行を書かない。止めた測定の行の停止のきっかけは「一時停止」。
+    // 合わせている途中(ノズル・ちょんちょん)と①②の進み具合は変えない。番号が無くても断らない(止めるだけ)。
+    private static void PauseChecks()
+    {
+        var (s, ledger, _, _, _) = NewSession(new DateTime(2026, 12, 2, 11, 0, 0), []);
+        var pause = As100201PanelCommand.Parse("PAUSE");
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:START"));
+        int rows = ledger.Rows.Count;
+        Check(s.HandleCommand(pause) == "ACK:PAUSE" && ledger.Rows.Count == rows, "pause writes no row");
+        s.MeasurementStopped("PC", "PC", "350", As100201LearningSession.StopByPause);
+        s.MeasurementCompleted("PC", "PC", "350");
+        Check(ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Measurement, StopTrigger: "一時停止" } &&
+            s.AligningNozzleSide == 'P' && s.AligningGotoLine == "GOTO:NOZZLE:P" && s.NozzleChecksDone, "pause keeps aligning and checks: " + ledger.Rows[^1].StopTrigger);
+        // 再開(発振器のボタン)のあとの「合わせた」は、今までどおり合わせている作業の続き。
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:DONE")) == "ACK:ACT:NOZZLE:P:DONE" && s.AligningNozzleSide is null && s.NozzleChecksDone,
+            "aligned after pause");
+        var (n, nLedger, _, _, _) = NewSession(new DateTime(2026, 12, 2, 11, 10, 0), []);
+        Check(n.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE", "pause test: done");
+        int nRows = nLedger.Rows.Count;
+        Check(n.SerialNumber is null && n.HandleCommand(pause) == "ACK:PAUSE" && nLedger.Rows.Count == nRows, "pause accepted without serial");
+        Pass("pause (v18): PAUSE is ACK only (no row, also without serial), the stopped measurement has trigger 一時停止, aligning and nozzle checks are kept");
     }
 
     // 4. 書けないときの停止と再試行
@@ -1032,7 +1062,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:17";
+        public string HelloReply = "AS100201_PANEL_READY:18";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -1109,7 +1139,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:17";
+        link.HelloReply = "AS100201_PANEL_READY:18";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }

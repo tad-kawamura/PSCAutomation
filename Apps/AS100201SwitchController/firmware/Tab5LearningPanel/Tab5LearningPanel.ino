@@ -135,12 +135,19 @@
 //     スペーサーの厚さの 2 ページを見分けやすくした。厚さのボタン・札の色をページで変え(外した: 黄土色、入れた: 青)、
 //     右の列の上に大きな案内(drawSpacerPickGuide)を出す。「戻る」はその下に縮めた
 //
+// 版 18(2026-12-02、人の要望と選択。SPEC_調整操作の記録.md「版 18 の変更」): 一時停止
+//   - 話しかけられたりして作業が止まるとき用。学習モードの上の帯(電池の表示と接続の表示の間)に「一時停止」。
+//     番号が無いときの案内の画面を除く全部の画面に出す
+//   - 押すと PAUSE を送る。PC は測っていれば止めて保存し(停止のきっかけ「一時停止」)、WF1973 の出力も止める。
+//     台帳にほかの行は書かず、画面・合わせている途中・①②は変えない。再開は発振器のボタン
+//
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
-//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:17 を返す(この道が今の道になる)
+//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:18 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
 //   パネル → PC  PHASE:PC1|PC2|PC3|CR1|CR2|CR3 / VALVE / REMEASURE / STOP(版 6。位相3 は版 8。返事 ACK は表示しない)
+//   パネル → PC  PAUSE(版 18。上の帯の一時停止。PC は測っていれば止めて保存し、指令信号も止める。台帳にほかの行は書かない)
 //   パネル → PC  ACT:MAG / ACT:DEMAG:FULL / ACT:DEMAG:TAP:START|DONE|FAIL|CANCEL(版 11。FAIL は版 17)/ ACT:NOZZLE:P|R:START|DONE|CHECK|FAIL|CANCEL(CHECK は版 9、FAIL は版 16)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>(版 15)/ DONE / UNDO
 //               操作の行には、後ろに :MOVED(測定中に動かした)が付くことがある(版 5。戻る CANCEL には付かない)
 //   パネル → PC  HOME / SELECT / NOZZLE:P / NOZZLE:R / DEMAG:TAP   画面の位置(1 画面目 / 操作を選んでいる途中 / ノズルの画面 /
@@ -172,7 +179,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:17";  // 版 17。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:18";  // 版 18。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -260,7 +267,7 @@ enum ButtonId : uint8_t {
   B_BACK, B_FULL, B_TAP, B_UP, B_DOWN, B_YES, B_NO,
   B_TAB, B_THICK, B_MOVED,
   B_PHASE, B_VALVE, B_STOP, B_ALIGNED, B_REMEASURE, B_CHECKED, B_FAILED, B_TAP_DONE, B_TAP_FAILED, B_DC,
-  B_JUDGE, B_CLOSE, B_FLOW_DONE
+  B_JUDGE, B_CLOSE, B_FLOW_DONE, B_PAUSE
 };
 
 // 発振器のボタン(版 6)。PHASE:<名前> で送る。位相の値は PC が STATE: で知らせる(PC の画面の位相の欄)。
@@ -406,6 +413,7 @@ String describe(const String& line) {
   if (line == "STOP") return "測定停止";
   if (line == "JUDGE") return "判定";   // 版 13
   if (line == "ACT:MAXFLOW:DONE") return "最大流量を確認した";   // 版 14
+  if (line == "PAUSE") return "一時停止";   // 版 18
   // 版 12: DC のボタン。
   if (line == "PHASE:DCP") return "DC+5V";
   if (line == "PHASE:DCN") return "DC-5V";
@@ -831,6 +839,11 @@ void handleLine(Path from, const String& line) {
       setMessage(MSG_INFO, "判定しています…", "測定を止めて保存し、波形を読んでいます");
       return;
     }
+    if (target == "PAUSE") {
+      // 版 18: 画面は変えずに、止めたことと続け方を言う。
+      setMessage(MSG_WARN, "一時停止しました（測定と指令信号を止めました）", "続けるときは発振器のボタンを押してください");
+      return;
+    }
     if (target == "ACT:MAXFLOW:DONE") {
       // 版 14: 受け付けられた。結果(MAXFLOW:)が届くまで数秒かかる。
       setMessage(MSG_INFO, "最大流量を読んでいます…", "測定を止めて保存し、±30mA の流量を読んでいます");
@@ -953,6 +966,10 @@ void pathLost(Path path) {
 const int HEADER_H = 80;
 const int FOOTER_H = 110;
 const int GAP = 20;
+// 上の帯の「一時停止」(版 18)。題名・電池の表示の右、接続の表示(右寄せ)の左。電池の表示はこの左に収まるよう縮める。
+const int PAUSE_X = 520;
+const int PAUSE_W = 180;
+const int POWER_X = 280;
 // ①ノズルの確認・②最大流量の確認の画面(2026-12-01 人の指摘): 題名 2 行の高さと、右の列の上の流れの表示の高さ。
 const int GATE_TITLE_H = 100;
 const int GATE_STEPS_H = 240;
@@ -1055,6 +1072,8 @@ void layoutButtons() {
   const int leftW = rightX - GAP - GAP;   // 左の領域の幅
 
   if (serialMissingShown()) return;   // 番号が入るまでボタンを出さない(2026-12-01)
+  // 版 18: 上の帯の「一時停止」。学習モードの全部の画面(通常モードは大きな「測定停止」があるので出さない)。
+  if (panelMode == 'L') addButton(PAUSE_X, 8, PAUSE_W, HEADER_H - 16, B_PAUSE, "一時停止", C_UNDO);
   if (screen == HOME && panelMode == 'N') {
     // 通常モード(版 6): 上の 2 段に発振器(版 8 で PC の段と CR の段)、下の段に横長の「測定停止」。完了・取消・バルブを動かすは置かない。
     int ch = (bottom - top - GAP * 2) / 3;
@@ -1310,7 +1329,8 @@ void drawHeader() {
                : String(batteryCharging ? "充電中 " : "電池 ") + batteryLevel + "%";
   if (!wifiStarted) power += "　Wi-Fi なし";
   M5.Display.setTextColor(batteryLevel >= 0 && batteryLevel <= LOW_BATTERY_LEVEL && !batteryCharging ? C_MSG_WARN_TEXT : C_SUBTEXT);
-  M5.Display.drawString(power, 330, HEADER_H / 2);
+  // 版 18: 一時停止のボタンの左に収める(「Wi-Fi なし」が付いて長いときは縮める)。
+  drawFittedString(power, &fonts::lgfxJapanGothicP_32, 1.0f, POWER_X, HEADER_H / 2, PAUSE_X - GAP - POWER_X);
   M5.Display.setTextColor(C_TEXT);
 
   uint16_t dot;
@@ -1674,6 +1694,8 @@ void activate(const Button& b) {
     case B_STOP:   sendCommand("STOP", HOME); break;
     // 判定(版 13)。PC が止めて保存し、結果を JUDGE: で返す(届いたら結果の画面へ)。それまで 1 画面目のまま。
     case B_JUDGE:  sendCommand("JUDGE", HOME); break;
+    // 一時停止(版 18)。画面は変えない(合わせている途中ならそのまま。再開は発振器のボタン)。
+    case B_PAUSE:  sendCommand("PAUSE", screen); break;
     case B_CLOSE:  screen = HOME; break;
     // 最大流量を確認した(版 14)。PC が止めて保存し(止めた測定ならそれを読み)、結果を MAXFLOW: で返す。それまで②のまま。
     case B_FLOW_DONE: sendCommand("ACT:MAXFLOW:DONE", HOME); break;

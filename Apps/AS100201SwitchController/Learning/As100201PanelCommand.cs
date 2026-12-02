@@ -24,7 +24,10 @@ internal enum As100201PanelCommandKind
     Judge,
     // 最大流量の確認の「確認した」(版 14、画面②。ACT:MAXFLOW:DONE)。判定と同じく xdt を用意して ±30 mA の流量を読み、
     // 高い・合う・低いを出して、操作「最大流量の確認」の行を書く(行は PC が読んだあとに書く。ここでは書かない)
-    MaxFlowCheck
+    MaxFlowCheck,
+    // 「一時停止」(版 18、2026-12-02 人の要望。上の帯)。測っていれば止めて保存し、WF1973 の出力も止める。台帳にほかの行は書かず、
+    // 画面の位置・合わせている途中・①②は変えない。再開は発振器のボタン
+    Pause
 }
 
 internal enum As100201Operation
@@ -63,6 +66,7 @@ internal enum As100201NozzleStep
 //   ACT:DEMAG:TAP:START|DONE|CANCEL(版 11。ちょんちょんの合わせ始め・合わせた・戻る)・FAIL(版 17。合わせられない)
 //   JUDGE(版 13。判定ボタン)
 //   ACT:MAXFLOW:DONE(版 14。最大流量の確認の「確認した」。:MOVED は付かない)
+//   PAUSE(版 18。上の帯の一時停止)
 // 版 3(2026-11-13、人の指示): スペーサーは向きのあとに厚さ(箱の表示、mm。例 0.450)と、表示との差(μm。例 +2 / -1 / 0、
 // 測っていなければ NA)を選ぶ。台帳に書く言葉(操作・方向・程度・厚さ)はここで決める。スペーサーの差は「程度」の列に書く。
 // 版 15(2026-12-01、人の決定): 表示との差はミクロン単位で簡易に測れないのでやめ、代わりに外した厚さ(箱の表示)を選ぶ。
@@ -155,6 +159,7 @@ internal readonly record struct As100201PanelCommand(
                 case As100201PanelCommandKind.Stop: return "測定停止";
                 case As100201PanelCommandKind.Judge: return "判定";
                 case As100201PanelCommandKind.MaxFlowCheck: return "最大流量を確認した";
+                case As100201PanelCommandKind.Pause: return "一時停止";
                 case As100201PanelCommandKind.NozzleCancel:
                     return Operation == As100201Operation.Demagnetize ? $"{OperationText}（{Degree}・戻る）" : OperationText + " 側（戻る）";
             }
@@ -194,6 +199,7 @@ internal readonly record struct As100201PanelCommand(
             "REMEASURE" => As100201PanelCommandKind.Remeasure,
             "STOP" => As100201PanelCommandKind.Stop,
             "JUDGE" => As100201PanelCommandKind.Judge,
+            "PAUSE" => As100201PanelCommandKind.Pause,   // 版 18
             _ => null
         };
         if (simple is As100201PanelCommandKind kind)

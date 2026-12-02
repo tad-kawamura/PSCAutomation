@@ -123,6 +123,7 @@ internal sealed class As100201VirtualPanelLink : IAs100201SerialLink
         lines.Add("STOP");
         lines.Add("JUDGE");   // 版 13
         lines.Add("ACT:MAXFLOW:DONE");   // 版 14
+        lines.Add("PAUSE");   // 版 18
         return lines.Select(As100201PanelCommand.Parse).ToList();
     }
 

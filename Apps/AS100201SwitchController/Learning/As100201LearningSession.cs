@@ -54,6 +54,8 @@ internal sealed class As100201LearningSession
     public const string StopByCapture = "取り込み異常";
     // 判定ボタン(版 13)。
     public const string StopByJudge = "判定";
+    // 一時停止(版 18、2026-12-02 人の要望。話しかけられたりして作業が止まるとき)。
+    public const string StopByPause = "一時停止";
     // 最大流量の確認の「確認した」(版 14)。
     public const string StopByMaxFlowChecked = "確認した";
     public const string NakNotMeasuring = "測っていません（PC / CR を押して測ってから判定してください）";
@@ -441,7 +443,7 @@ internal sealed class As100201LearningSession
     {
         if (command.Kind is As100201PanelCommandKind.Phase or As100201PanelCommandKind.Valve or
             As100201PanelCommandKind.Remeasure or As100201PanelCommandKind.Stop or As100201PanelCommandKind.Judge or
-            As100201PanelCommandKind.MaxFlowCheck) return As100201PanelProtocol.Ack(command);
+            As100201PanelCommandKind.MaxFlowCheck or As100201PanelCommandKind.Pause) return As100201PanelProtocol.Ack(command);
         if (Blocked)
         {
             Log?.Invoke($"{command.DisplayName} を受信しましたが、保存できるまで記録を止めています（{BlockReason}）。");
