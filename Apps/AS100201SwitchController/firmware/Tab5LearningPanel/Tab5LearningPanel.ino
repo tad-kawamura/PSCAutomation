@@ -187,6 +187,10 @@
 //   - 右の列を「戻る」「測り直す」「測定中に動かした」の 3 つにする。「測り直す」は REMEASURE:OPS を送って 1 画面目へ
 //   - PC は再調整で止める前に出していた位相で発振器を出し直して測り始める(「戻る」と発振器のボタンを続けて押すのと同じ)
 //   - 断られたら(止める前の位相が分からない・番号が無いなど)1 画面目のまま理由を出す(発振器のボタンで測り始められる)
+//   - 2026-12-03 追記(人の要望と選択。やり取りは変えないので版 24 のまま。SPEC_調整操作の記録.md「①のあとに位置再確認か②かを選ぶ」):
+//     ①で P 側・R 側の両方が済んでも、自動で②へ進まない。①の画面のまま、済んだ側のボタンは「ノズル位置再確認」
+//     (押すとその側のノズルの画面へ。今までどおり ACT:NOZZLE:<P|R>:START)にし、下の段に「最大流量の確認へ進む」を出す。
+//     押したら②(flowGateChosen。パネルだけが覚える。①が最初からになったら下ろす)。位置再確認のノズルの画面の「戻る」は①へ
 //
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
 //   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:24 を返す(この道が今の道になる)
@@ -330,7 +334,8 @@ enum ButtonId : uint8_t {
   B_PHASE, B_VALVE, B_STOP, B_ALIGNED, B_REMEASURE, B_CHECKED, B_FAILED, B_TAP_DONE, B_TAP_FAILED, B_DC,
   B_JUDGE, B_CLOSE, B_FLOW_DONE, B_PAUSE, B_REWORK_START, B_REWORK_DONE,
   B_SPC_FLIP, B_SPC_REPICK_REMOVED, B_SPC_REPICK_INSERTED,  // 向きと厚さが合わないときの警告の画面(2026-12-03)
-  B_FORCE_DONE   // 完了の確認の画面の「それでも完了する」(版 23)
+  B_FORCE_DONE,  // 完了の確認の画面の「それでも完了する」(版 23)
+  B_TO_FLOW      // ①の画面の「最大流量の確認へ進む」(2026-12-03)
 };
 
 // 発振器のボタン(版 6)。PHASE:<名前> で送る。位相の値は PC が STATE: で知らせる(PC の画面の位相の欄)。
@@ -429,6 +434,9 @@ String judgeTexts[4];
 String judgeRanges[2];
 // 版 14: 今の番号の最大流量の確認(②)が済んだか(PC が MAXFLOWCHECK: で知らせる。届くまでは済んでいない)。
 bool maxFlowChecked = false;
+// 2026-12-03(人の要望): ①が両方済んだあと、「最大流量の確認へ進む」を押したか。押すまでは①の画面のまま(位置再確認を選べる)。
+// PC には知らせない(パネルだけが覚える)。①が最初からになったとき(NOZZLECHECK で済んでいないに戻ったとき)に下ろす。
+bool flowGateChosen = false;
 // 版 19: 今の番号が手順外の手直しの途中か(PC が REWORK: で知らせる。届くまでは手直し中でない)。
 bool reworking = false;
 // 版 23: 完了の前の判定が合格か(PC が JUDGEOK: で知らせる。届くまでは合格でない)と、そろっていない項目の文(「、」区切り)。
@@ -819,10 +827,11 @@ void handleLine(Path from, const String& line) {
     bool wasDone = nozzleChecksDone();
     nozzleCheckedP = p;
     nozzleCheckedR = r;
-    // 版 14: 済んだら次は最大流量の確認(②)。
+    if (!nozzleChecksDone()) flowGateChosen = false;   // 2026-12-03: ①が最初からになったら、②へ進むかを選び直す
+    // 版 14: 済んだら次は最大流量の確認(②)。2026-12-03: ②へは「最大流量の確認へ進む」を押してから(それまで位置再確認を選べる)。
     if (!wasDone && nozzleChecksDone() && panelMode == 'L')
       setMessage(MSG_OK, "ノズルの確認が済みました", maxFlowChecked ? "「再調整」から着磁・減磁・スペーサーに進めます"
-                                                                     : "次に、最大流量を確かめてください（PC・CR の位相2 を続けて測る）");
+                                                                     : "確かめ直すなら P 側・R 側を、よければ「最大流量の確認へ進む」を押してください");
     // 版 11: 減磁したとき(2026-12-01 から着磁・スペーサーも。番号を決め直したときも)は PC が確認を最初からにする。1 画面目は確認の画面になる。
     // 完了のあと(番号が無い。LAST:X:)は番号の案内が先に出るので、ここでは知らせない。
     // 版 17: 操作の画面にいるとき(ちょんちょんの「合わせられない」のあと、次の操作を選んでいる)は、
@@ -1174,13 +1183,17 @@ bool nozzleChecksDone() {
 
 // 版 10: 1 画面目の代わりにノズルの確認の画面を出すか(学習モードで、両方を確かめるまで)。
 // 版 19: 手順外の手直しの途中は出さない(手直しの 1 画面目を出す)。
+// 2026-12-03(人の要望): 両方済んでも、②がまだで「最大流量の確認へ進む」を押すまでは出す(位置再確認か②かを選ぶ)。
 bool nozzleGateShown() {
-  return panelMode == 'L' && screen == HOME && !nozzleChecksDone() && !serialMissingShown() && !reworking;
+  return panelMode == 'L' && screen == HOME && (!nozzleChecksDone() || (!maxFlowChecked && !flowGateChosen)) &&
+         !serialMissingShown() && !reworking;
 }
 
 // 版 14: 1 画面目の代わりに最大流量の確認(②)を出すか(学習モードで、①が両方済み、②がまだのとき)。
+// 2026-12-03: ①の画面で「最大流量の確認へ進む」を押してから(flowGateChosen)。
 bool maxFlowGateShown() {
-  return panelMode == 'L' && screen == HOME && nozzleChecksDone() && !maxFlowChecked && !serialMissingShown() && !reworking;
+  return panelMode == 'L' && screen == HOME && nozzleChecksDone() && !maxFlowChecked && flowGateChosen && !serialMissingShown() &&
+         !reworking;
 }
 
 // 版 21: ②で、その側(0 PC・1 CR)の最大流量を読めたか(済み)。
@@ -1208,8 +1221,9 @@ bool measurementReadable() {
 }
 
 // 版 10: ノズルの画面から戻る先(確かめる前は確認の画面 = 1 画面目、済んだあとは操作の画面)。
+// 2026-12-03: ①で両方済んだあとの位置再確認(②へ進む前)からは①へ戻る。
 Screen nozzleReturnScreen() {
-  return nozzleChecksDone() ? OPS : HOME;
+  return nozzleChecksDone() && (maxFlowChecked || flowGateChosen) ? OPS : HOME;
 }
 
 void addButton(int x, int y, int w, int h, ButtonId id, const char* label, uint16_t color, bool selected = false, int value = -1) {
@@ -1265,13 +1279,17 @@ void layoutButtons() {
     // 右の列は取消だけ(直前の確認を取り消す)。完了は置かない(人の決定)。
     // 2026-12-01(人の指摘「なぜこの画面に来たか分からない」): 題名を 2 行にし、右の列の上に流れの表示(drawGateSteps)。
     // 2026-12-02 に右に「減磁が要るとき」を足したが、版 16 でなくした(ノズルの画面の「合わせられない」から操作を選ぶ)。
+    // 2026-12-03(人の要望と選択): 両方済んでも自動で②へ進まない。済んだ側は「ノズル位置再確認」(押すとその側のノズルの画面)、
+    // 両方済んだら下の段に「最大流量の確認へ進む」(押すと②)。
     const int contentTop = top + GATE_TITLE_H;
     int cw = (leftW - GAP) / 2;
-    int h = bottom - contentTop;
-    addButton(GAP, contentTop, cw, h, B_NOZ_P, nozzleCheckedP ? "ノズル P 側\n確認済み" : "ノズル P 側\nの確認",
+    bool both = nozzleChecksDone();
+    int h = both ? (bottom - contentTop - GAP * 2) / 3 * 2 + GAP : bottom - contentTop;
+    addButton(GAP, contentTop, cw, h, B_NOZ_P, nozzleCheckedP ? "P 側 確認済み\nノズル位置再確認" : "ノズル P 側\nの確認",
               nozzleCheckedP ? C_DONE : C_OP);
-    addButton(GAP + cw + GAP, contentTop, cw, h, B_NOZ_R, nozzleCheckedR ? "ノズル R 側\n確認済み" : "ノズル R 側\nの確認",
+    addButton(GAP + cw + GAP, contentTop, cw, h, B_NOZ_R, nozzleCheckedR ? "R 側 確認済み\nノズル位置再確認" : "ノズル R 側\nの確認",
               nozzleCheckedR ? C_DONE : C_OP);
+    if (both) addButton(GAP, contentTop + h + GAP, leftW, bottom - contentTop - h - GAP, B_TO_FLOW, "最大流量の確認へ進む", C_OP);
     addButton(rightX, top + GATE_STEPS_H + GAP, rightW, bottom - top - GATE_STEPS_H - GAP, B_UNDO, "取消", C_UNDO);
     return;
   }
@@ -1848,7 +1866,11 @@ void drawScreen() {
   String moved = movedMark ? "（測定中に動かした）" : "";
   // 版 7: 印が入っているときは、何を選ぶのかを題名で言う。
   // 2026-12-01(人の指摘「なぜこの画面に来たか分からない」): ①②は題名を 2 行にし、右の列の上に流れを出す。
-  if (nozzleGateShown()) {
+  if (nozzleGateShown() && nozzleChecksDone()) {   // 2026-12-03: 両方済んで、位置再確認か②かを選ぶ
+    drawGateTitle("ノズルの確認が済みました。位置再確認か、最大流量の確認へ進むかを選んでください",
+                  "確かめ直す側を押すとノズルの画面へ。よければ「最大流量の確認へ進む」");
+    drawGateSteps(1);
+  } else if (nozzleGateShown()) {
     drawGateTitle("最初に、ノズルの位置を P 側・R 側とも確かめてください",
                   "番号を決めたときと、着磁・減磁・スペーサーのあとは、ここから始めます");
     drawGateSteps(1);
@@ -2111,6 +2133,11 @@ void activate(const Button& b) {
     // 一時停止(版 18)。画面は変えない(合わせている途中ならそのまま。再開は発振器のボタン)。
     case B_PAUSE:  sendCommand("PAUSE", screen); break;
     case B_CLOSE:  screen = HOME; break;
+    // ①の画面の「最大流量の確認へ進む」(2026-12-03)。PC には送らない(②も画面の位置は HOME のまま)。
+    case B_TO_FLOW:
+      flowGateChosen = true;
+      setMessage(MSG_OK, "最大流量を確かめてください", "PC・CR の位相2 を続けて測ります");
+      break;
     // 最大流量を確認した(版 14)。PC が止めて保存し(止めた測定ならそれを読み)、結果を MAXFLOW: で返す。それまで②のまま。
     case B_FLOW_DONE: sendCommand("ACT:MAXFLOW:DONE", HOME); break;
     // 再調整の画面(版 24)は REMEASURE:OPS で 1 画面目へ(PC が止める前の位相で測り始める)。

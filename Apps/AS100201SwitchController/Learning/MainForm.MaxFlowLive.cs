@@ -15,8 +15,11 @@ internal sealed partial class MainForm : Form
     public const string NakMaxFlowLiveNotDone = "PC と CR の両方の最大流量が出てから「確認した」を押してください";
 
     // ②を出している間か(学習モードで番号があり、①が両方済み、②がまだ、手直し中でない。Tab5 の maxFlowGateShown と同じ決まり)。
+    // 2026-12-03(人の要望): ①が両方済んでも、Tab5 は「最大流量の確認へ進む」を押すまで①のまま(ノズル位置再確認を選べる)。
+    // それは PC に知らせないので、ノズルを合わせている間(位置再確認のノズルの画面)は読まない。読むと、ノズルの測定で
+    // ②が「済み」になり、その xdt で「確認した」が通ってしまうため。
     private bool MaxFlowGateActive =>
-        _learning is { SerialNumber: not null, NozzleChecksDone: true, MaxFlowChecked: false, Reworking: false };
+        _learning is { SerialNumber: not null, NozzleChecksDone: true, MaxFlowChecked: false, Reworking: false, AligningNozzleSide: null };
 
     private string MaxFlowLiveLine() => As100201PanelProtocol.MaxFlowLive(_maxFlowLivePc, _maxFlowLiveCr);
 
