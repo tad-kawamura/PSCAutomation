@@ -157,6 +157,9 @@
 //     上げる = 入れた方が厚い、下げる = 入れた方が薄い(P 側・R 側とも。調整手順.md、台帳の今までの行)。同じ厚さも食い違い。
 //     警告の画面は「向きを〇〇に直す」(厚さが違うときだけ)・「外した厚さから選び直す」・「入れた厚さを選び直す」。
 //     このまま記録するボタンは置かない(人の選択「止めて選び直し」。食い違った行を台帳に残さない)
+//   - 2026-12-03 追記(人の写真と指示。版 20 のまま): 警告の画面のボタンの文字がはみ出したので、ボタンの文字は一番長い行が
+//     幅に収まるまで小さくする(drawButton)。厚さのページの札・案内・警告の画面の「外した・入れた」を「外す・入れる」に
+//     (Tab5 の画面だけ。台帳の列名「外した厚さ」と PC のログはそのまま。人の選択)
 //
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
 //   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:20 を返す(この道が今の道になる)
@@ -1320,9 +1323,9 @@ void layoutButtons() {
       addButton(x, y, cw, h, B_SPC_FLIP, spacerUp ? "向きを\n「下げる」に直す" : "向きを\n「上げる」に直す", C_OP);
       x += cw + GAP;
     }
-    addButton(x, y, cw, h, B_SPC_REPICK_REMOVED, "外した厚さから\n選び直す", C_PICK_OUT);
+    addButton(x, y, cw, h, B_SPC_REPICK_REMOVED, "外す厚さから\n選び直す", C_PICK_OUT);
     x += cw + GAP;
-    addButton(x, y, GAP + leftW - x, h, B_SPC_REPICK_INSERTED, "入れた厚さを\n選び直す", C_OP);
+    addButton(x, y, GAP + leftW - x, h, B_SPC_REPICK_INSERTED, "入れる厚さを\n選び直す", C_OP);
   } else if (screen == UNDO_CONFIRM) {
     int cw = (leftW - GAP) / 2;
     int h = 220;
@@ -1398,6 +1401,15 @@ void drawButton(const Button& b) {
     int lines = M5.Display.fontHeight() * 2 + 8;
     int roomH = b.h - 56;
     if (lines > 0 && lines * textSize > roomH) textSize = (float)roomH / lines;
+  } else {
+    // ほかのボタンも、いちばん長い行がボタンの幅に収まらなければ小さくする(2026-12-03、人の写真: スペーサーの警告の画面で
+    // 「「上げる」に直す」「外した厚さから」がはみ出した)。収まっているボタンの大きさは変わらない。
+    M5.Display.setTextSize(1.0f);
+    const char* nl = strchr(b.label, '\n');
+    int widest = nl ? max(M5.Display.textWidth(String(b.label).substring(0, nl - b.label)), M5.Display.textWidth(nl + 1))
+                    : M5.Display.textWidth(b.label);
+    int room = b.w - 24;
+    if (widest > 0 && widest * textSize > room) textSize = (float)room / widest;
   }
   M5.Display.setTextSize(textSize);
   bool measuring = (b.id == B_PHASE && b.value == measuringPhase) || (b.id == B_DC && b.value == measuringDc);
@@ -1698,7 +1710,7 @@ void drawScreen() {
     M5.Display.setFont(&fonts::lgfxJapanGothicP_32);
     M5.Display.setTextColor(C_SUBTEXT);
     M5.Display.setTextDatum(middle_left);
-    M5.Display.drawString("入れた厚さの表示との差（μm）を押すと記録します", GAP, HEADER_H + GAP + 30 + 60);
+    M5.Display.drawString("入れる厚さの表示との差（μm）を押すと記録します", GAP, HEADER_H + GAP + 30 + 60);
   } else if (screen == SPACER_WARN) {
     drawSpacerWarning();
   } else if (screen == UNDO_CONFIRM) {
@@ -1812,7 +1824,7 @@ void drawSpacerPickLabel() {
   M5.Display.fillRoundRect(GAP, top, SPACER_PICK_LABEL_W, 80, 18, pickColor);
   M5.Display.setTextColor(C_TEXT);
   M5.Display.setTextDatum(middle_center);
-  drawFittedString(spacerPickRemoved ? "外した" : "入れた", &fonts::lgfxJapanGothicP_40, 1.0f,
+  drawFittedString(spacerPickRemoved ? "外す" : "入れる", &fonts::lgfxJapanGothicP_40, 1.0f,
                    GAP + SPACER_PICK_LABEL_W / 2, top + 40, SPACER_PICK_LABEL_W - 12);
   drawSpacerPickGuide();
 }
@@ -1830,19 +1842,19 @@ void drawSpacerPickGuide() {
   for (int i = 0; i < 6; ++i) M5.Display.drawRoundRect(x + i, y + i, w - i * 2, h - i * 2, 18 - i, pickColor);
   M5.Display.setTextDatum(middle_center);
   M5.Display.setTextColor(spacerPickRemoved ? C_MSG_WARN_TEXT : C_TEXT);
-  drawFittedString(spacerPickRemoved ? "外した" : "入れた", &fonts::lgfxJapanGothicP_40, 1.7f, cx, y + 75, maxW);
+  drawFittedString(spacerPickRemoved ? "外す" : "入れる", &fonts::lgfxJapanGothicP_40, 1.7f, cx, y + 75, maxW);
   M5.Display.setTextColor(C_TEXT);
   drawFittedString("スペーサーの", &fonts::lgfxJapanGothicP_36, 1.0f, cx, y + 150, maxW);
   drawFittedString("厚さを選ぶ", &fonts::lgfxJapanGothicP_36, 1.0f, cx, y + 200, maxW);
   M5.Display.setTextColor(C_SUBTEXT);
   if (spacerPickRemoved) {
-    drawFittedString("（いま外したもの）", &fonts::lgfxJapanGothicP_28, 1.0f, cx, y + 250, maxW);
-    drawFittedString("次に、入れた厚さ", &fonts::lgfxJapanGothicP_28, 1.0f, cx, y + 325, maxW);
+    drawFittedString("（いま外すもの）", &fonts::lgfxJapanGothicP_28, 1.0f, cx, y + 250, maxW);
+    drawFittedString("次に、入れる厚さ", &fonts::lgfxJapanGothicP_28, 1.0f, cx, y + 325, maxW);
   } else {
-    drawFittedString("（いま入れたもの）", &fonts::lgfxJapanGothicP_28, 1.0f, cx, y + 250, maxW);
+    drawFittedString("（いま入れるもの）", &fonts::lgfxJapanGothicP_28, 1.0f, cx, y + 250, maxW);
     if (removedIndex >= 0) {
       M5.Display.setTextColor(C_MSG_WARN_TEXT);
-      drawFittedString(String("外した：") + SPACER_THICKNESSES[removedIndex], &fonts::lgfxJapanGothicP_32, 1.0f, cx, y + 325, maxW);
+      drawFittedString(String("外す：") + SPACER_THICKNESSES[removedIndex], &fonts::lgfxJapanGothicP_32, 1.0f, cx, y + 325, maxW);
     }
   }
   M5.Display.setTextColor(C_TEXT);
