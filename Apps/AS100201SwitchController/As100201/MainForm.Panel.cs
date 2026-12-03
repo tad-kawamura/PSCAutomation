@@ -394,6 +394,11 @@ internal sealed partial class MainForm : Form
     // 測り直す(版 6、ノズルの画面)。保存して、同じ位相ですぐ測り始める(WF1973 は出したまま)。
     private void HandlePanelRemeasure(As100201PanelCommand command)
     {
+        if (!_measurementStarted && command.FromOperations)
+        {
+            HandlePanelRemeasureFromOperations(command);
+            return;
+        }
         if (!_measurementStarted)
         {
             AppendLog("測り直す：測定していません。");
@@ -407,6 +412,37 @@ internal sealed partial class MainForm : Form
             StartFromPanel("測り直す");
         });
     }
+
+    // 再調整の画面の「測り直す」(版 24、2026-12-03 人の要望と選択。SPEC_調整操作の記録.md「版 24 の変更」)。
+    // 再調整で止めた測定を、止める前に出していた位相(_lastOutputPress)で出し直して測り始める。Tab5 は送った時点で 1 画面目へ移る。
+    // 「戻る」のあと発振器のボタンを押すのと同じ(台帳に書くのは押した行と測定の行だけ。再調整の操作は記録しない)。
+    private void HandlePanelRemeasureFromOperations(As100201PanelCommand command)
+    {
+        // Tab5 は 1 画面目に移ってから画面の位置(HOME)を送るので、この行が先に届く。選んでいる途中のままだと測定を断るため、先に 1 画面目にする。
+        SetPanelScreen(As100201PanelScreen.Home);
+        if (_lastOutputPress is not As100201Switch press)
+        {
+            AppendLog($"{command.DisplayName}：止める前の位相が分からないため、測り始めません。");
+            _panel!.TrySend(As100201PanelProtocol.Nak(NakNoLastPhase));
+            return;
+        }
+        string name = PanelButtonName(press);
+        if (!CanExecuteSwitch(press, out string refusal))
+        {
+            AppendLog($"{command.DisplayName}（{name}）：{refusal}");
+            _panel!.TrySend(As100201PanelProtocol.Nak(refusal));
+            return;
+        }
+        _panel!.TrySend(As100201PanelProtocol.Ack(command));
+        AppendLog($"{command.DisplayName}：止める前と同じ {name} で測り始めます。");
+        _ = RunPanelSequenceAsync(command.DisplayName, async cancel =>
+        {
+            if (!await RestartWaveformAsync(press, cancel)) return;
+            StartFromPanel(command.DisplayName);
+        });
+    }
+
+    internal const string NakNoLastPhase = "止める前の位相が分かりません。発振器のボタンで測り始めてください";
 
     // 判定の合格範囲・しきい値(結果の Excel の雛形の値。版 13)。
     private static readonly As100201JudgeSettings JudgeSettings = new();

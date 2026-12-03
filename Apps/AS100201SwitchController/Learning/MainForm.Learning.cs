@@ -21,6 +21,8 @@ internal sealed partial class MainForm : Form
     private As100201CsvLedger? _ledgerFile;
     private string? _lastPanelStatus;
     private (As100201Switch Press, int Phase)? _lastWaveform;
+    // 最後に WF1973 で出した発振器のボタン(版 24)。出力を止めても(再調整・一時停止)覚えておき、再調整の画面の「測り直す」で同じ位相を出す。
+    private As100201Switch? _lastOutputPress;
     private bool _retryDialogOpen;
     private readonly Label _panelValueLabel = new();
     private readonly Label _learningStateLabel = new();

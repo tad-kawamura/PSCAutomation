@@ -80,6 +80,7 @@ internal sealed partial class MainForm : Form
         if (run.Point is long point) _measurementSegments.Add(new As100201JudgeSegment(press.Button == "PC_go", false, point, Skip: true));
         else _measurementSegmentsKnown = false;
         _lastWaveform = (press, phase);
+        _lastOutputPress = press;   // 版 24: 再調整の画面の「測り直す」用
         RememberMeasurementWaveform();
         _fastForward = run;
         TimeSpan wait = _phaseTracker.TimeToReach(phase, hz, now);

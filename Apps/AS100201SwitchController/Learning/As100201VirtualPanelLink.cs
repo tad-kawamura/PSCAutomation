@@ -113,6 +113,7 @@ internal sealed class As100201VirtualPanelLink : IAs100201SerialLink
             foreach (string step in new[] { "START", "DONE", "CHECK", "FAIL", "CANCEL" })   // CHECK(見ただけ)は版 9、FAIL(合わせられない)は版 16
                 lines.Add($"ACT:NOZZLE:{side}:{step}");
         lines.Add("REMEASURE");
+        lines.Add("REMEASURE:OPS");   // 版 24(再調整の画面の測り直す)
         // スペーサーは厚さの組み合わせが多いので、ここでは入れた厚さ・外した厚さとも既定の厚さ、差は「測っていない」で並べ、
         // 画面の「外した」「外した差」「入れた」「差」の選択で WithSpacer に差し替えて送る(版 22。版 20・21 は外した差なし、
         // 版 15〜19 は差なし、版 14 までは厚さと差)。

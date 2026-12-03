@@ -140,6 +140,7 @@ internal sealed partial class MainForm : Form
             if (dc) _phaseTracker.Forget();
             else _phaseTracker.Restarted(phase, settings.FrequencyHz, System.Diagnostics.Stopwatch.GetTimestamp());
             _lastWaveform = (pressed, phase);
+            _lastOutputPress = pressed;   // 版 24: 再調整の画面の「測り直す」用
             if (_measurementStarted) RememberMeasurementWaveform();
             AppendLog(dc ? $"WF1973 出力開始：{name}（振幅 0V・オフセット {settings.OffsetVolts:+0.0;-0.0}V）" : $"WF1973 出力開始：{name}（位相 {phase}°）");
             AppendLog($"処理時間：WF1973位相再開始 = {restartTimer.Elapsed.TotalMilliseconds:F1} ms");

@@ -14,6 +14,7 @@ internal enum As100201PanelCommandKind
     // 「バルブを動かす」(版 6)。測定中なら止めて保存する。パネルは操作の画面へ移る
     Valve,
     // 「測り直す」(版 6、ノズルの画面)。測定中なら保存して、同じ位相ですぐ測り直す
+    // 版 24: 再調整の画面の「測り直す」は REMEASURE:OPS(FromOperations が true)。止める前の位相で出し直して測り始める
     Remeasure,
     // 「測定停止」(版 6、通常モードの 1 画面目)
     Stop,
@@ -73,6 +74,7 @@ internal enum As100201NozzleStep
 //   PAUSE(版 18。上の帯の一時停止)
 //   ACT:REWORK:START|DONE(版 19。手順外の手直しを始める・終えた。:MOVED が付くことがある)
 //   DONE:FORCE(版 23。判定が合格になっていないまま完了する)
+//   REMEASURE:OPS(版 24。再調整の画面の「測り直す」)
 // 版 3(2026-11-13、人の指示): スペーサーは向きのあとに厚さ(箱の表示、mm。例 0.450)と、表示との差(μm。例 +2 / -1 / 0、
 // 測っていなければ NA)を選ぶ。台帳に書く言葉(操作・方向・程度・厚さ)はここで決める。スペーサーの差は「程度」の列に書く。
 // 版 15(2026-12-01、人の決定): 表示との差はミクロン単位で簡易に測れないのでやめ、代わりに外した厚さ(箱の表示)を選ぶ。
@@ -116,6 +118,9 @@ internal readonly record struct As100201PanelCommand(
 
     // 判定が合格になっていないまま完了する(DONE:FORCE。版 23)。
     public bool Force { get; init; }
+
+    // 再調整の画面の「測り直す」(REMEASURE:OPS。版 24)。
+    public bool FromOperations { get; init; }
 
     // スペーサーで外した厚さ(箱の表示 mm。版 15)。スペーサー以外は空。
     public string RemovedThickness { get; init; } = "";
@@ -180,7 +185,7 @@ internal readonly record struct As100201PanelCommand(
                 case As100201PanelCommandKind.Undo: return "取消";
                 case As100201PanelCommandKind.Phase: return PhaseDisplayName(PhaseButton);
                 case As100201PanelCommandKind.Valve: return "再調整";   // 2026-12-03 「バルブを動かす」から(Tab5 のボタン名に合わせた)
-                case As100201PanelCommandKind.Remeasure: return "測り直す";
+                case As100201PanelCommandKind.Remeasure: return FromOperations ? "測り直す（再調整の画面）" : "測り直す";
                 case As100201PanelCommandKind.Stop: return "測定停止";
                 case As100201PanelCommandKind.Judge: return "判定";
                 case As100201PanelCommandKind.MaxFlowCheck: return "最大流量を確認した";
@@ -238,6 +243,11 @@ internal readonly record struct As100201PanelCommand(
         if (line == "DONE:FORCE")
         {
             result = new(line, As100201PanelCommandKind.Done, null, "", "") { PhaseButton = "", Force = true };   // 版 23
+            return true;
+        }
+        if (line == "REMEASURE:OPS")
+        {
+            result = new(line, As100201PanelCommandKind.Remeasure, null, "", "") { PhaseButton = "", FromOperations = true };   // 版 24
             return true;
         }
         if (line.StartsWith("PHASE:", StringComparison.Ordinal))

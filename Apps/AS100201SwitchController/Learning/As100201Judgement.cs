@@ -34,6 +34,10 @@ internal sealed record As100201JudgeSettings
     // (位相を出し直した直後は、電流が跳んだあと流量が遅れて上がるので、誤った電流を読まないため)。
     public int CalmPoints { get; init; } = 100;
     public double CalmStep { get; init; } = 0.3;
+    // 立ち上がりの帰り(2026-12-03)は、下回る前の CalmPoints 点と下回ったあとの数点で、流量が 1 点でこれより大きく動いた所を読まない
+    // (人が流路を手で切り替えると、+25 mA でも流量が 1 点で 3 L/min → 0 に落ちる。SN161 で見えた。弁が閉じていくときは 1 点 0.01 前後)。
+    public double BackFlowStep { get; init; } = 0.3;
+    public int BackAfterPoints { get; init; } = 10;
     // DC±5V の区間は、押してからこの秒数を除いた流量の平均。
     public double DcSettleSeconds { get; init; } = 1;
 }
@@ -298,7 +302,9 @@ internal static class As100201Judgement
         var (values, reason) = RatedValues(current, flow, ranges, pc, interval, s);
         if (reason is not null) return new(As100201JudgeMark.None, reason);
         double min = pc ? s.PcRatedMin : s.CrRatedMin, max = pc ? s.PcRatedMax : s.CrRatedMax;
-        bool pass = values.All(v => v >= min && v <= max);
+        // 2026-12-03(人の指示「行き帰りどちらかの値が入っていたら OK」): 読んだ値のどれか 1 つでも範囲内なら合格。
+        // それまでは全部が範囲内で合格だった。
+        bool pass = values.Any(v => v >= min && v <= max);
         return new(pass ? As100201JudgeMark.Pass : As100201JudgeMark.Fail, ValuesText(values));
     }
 
@@ -356,36 +362,86 @@ internal static class As100201Judgement
     // 立ち上がり: PC は電流が上がっていく所、CR は下がっていく所で、流量がしきい値を超えた点の 6 点前の電流(符号はそのまま)。
     // CR は +30 mA から下がっていく途中の +9.5 mA あたりで流れ始める(SN158 の結果の Excel と xdt で確かめた。2026-12-01)。
     // 区間の中に何回かあれば最後のもの。超える前の CalmPoints 点は流量が閉じていて、電流がなめらかなことを確かめる。
+    // 2026-12-03(人の指示「行き帰りどちらかの値が入っていたら OK」): 帰り(PC は電流が下がっていく所、CR は上がっていく所)で
+    // 流量がしきい値を下回る所も読み、行き・帰りのどちらかが範囲内なら合格。帰りの読み方は行きを時間で裏返したもの(RiseBack)。
     private static As100201JudgeItem JudgeRise(IReadOnlyList<double> current, IReadOnlyList<double> flow,
         List<(int From, int To)> ranges, bool sideMeasured, bool pc, As100201JudgeSettings s)
     {
         if (!sideMeasured) return new(As100201JudgeMark.None, NotMeasured);
+        double? going = null, back = null;
+        foreach (var (from, to) in ranges)
+        {
+            going = RiseGoing(current, flow, from, to, pc, s) ?? going;
+            back = RiseBack(current, flow, from, to, pc, s) ?? back;
+        }
+        if (going is null && back is null) return new(As100201JudgeMark.None, RiseNotFound);
+        double min = pc ? s.PcRiseMin : s.CrRiseMin, max = pc ? s.PcRiseMax : s.CrRiseMax;
+        bool InRange(double? v) => v is double x && x >= min && x <= max;
+        bool pass = InRange(going) || InRange(back);
+        return new(pass ? As100201JudgeMark.Pass : As100201JudgeMark.Fail, RiseText(going, back));
+    }
+
+    // 立ち上がりの値の文(例「行き 4.74 / 帰り 4.10 mA」。片方だけなら「行き 4.74 mA」)。
+    private static string RiseText(double? going, double? back)
+    {
+        static string F(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
+        if (going is double g && back is double b) return $"行き {F(g)} / 帰り {F(b)} mA";
+        return going is double g1 ? $"行き {F(g1)} mA" : $"帰り {F(back!.Value)} mA";
+    }
+
+    // 行き(流れ始め)。区間 [from, to) の中で最後のもの。無ければ null。読み方は版 13 のまま。
+    private static double? RiseGoing(IReadOnlyList<double> current, IReadOnlyList<double> flow, int from, int to, bool pc, As100201JudgeSettings s)
+    {
         double sign = pc ? 1 : -1;
         double threshold = pc ? s.PcRiseThreshold : s.CrRiseThreshold;
         double? found = null;
-        foreach (var (from, to) in ranges)
+        for (int i = from + s.CalmPoints; i < to; i++)
         {
-            for (int i = from + s.CalmPoints; i < to; i++)
-            {
-                if (!(flow[i - 1] < threshold && flow[i] >= threshold)) continue;
-                if (sign * (current[i] - current[i - s.CalmPoints]) <= 0) continue;
-                bool calm = true;
-                for (int j = i - s.CalmPoints + 1; j < i && calm; j++)
-                    calm = Math.Abs(current[j] - current[j - 1]) <= s.CalmStep && flow[j - 1] < threshold;
-                if (!calm) continue;
-                // Excel は「しきい値以上で一番小さい流量」の点(同じ値なら先の点)を選ぶ(MIN(IF(…>=0.132…)) と MATCH)。
-                // 超えた直後の CalmPoints 点の中で同じ選び方をする(SN158 の CR は、最初に超えた点 0.154 の次の 0.153 を選んでいた)。
-                int pick = i;
-                for (int j = i + 1; j < Math.Min(to, i + s.CalmPoints); j++)
-                    if (flow[j] >= threshold && flow[j] < flow[pick]) pick = j;
-                int read = pick - s.RiseOffsetPoints;
-                if (read < from) continue;
-                found = current[read];
-            }
+            if (!(flow[i - 1] < threshold && flow[i] >= threshold)) continue;
+            if (sign * (current[i] - current[i - s.CalmPoints]) <= 0) continue;
+            bool calm = true;
+            for (int j = i - s.CalmPoints + 1; j < i && calm; j++)
+                calm = Math.Abs(current[j] - current[j - 1]) <= s.CalmStep && flow[j - 1] < threshold;
+            if (!calm) continue;
+            // Excel は「しきい値以上で一番小さい流量」の点(同じ値なら先の点)を選ぶ(MIN(IF(…>=0.132…)) と MATCH)。
+            // 超えた直後の CalmPoints 点の中で同じ選び方をする(SN158 の CR は、最初に超えた点 0.154 の次の 0.153 を選んでいた)。
+            int pick = i;
+            for (int j = i + 1; j < Math.Min(to, i + s.CalmPoints); j++)
+                if (flow[j] >= threshold && flow[j] < flow[pick]) pick = j;
+            int read = pick - s.RiseOffsetPoints;
+            if (read < from) continue;
+            found = current[read];
         }
-        if (found is not double value) return new(As100201JudgeMark.None, RiseNotFound);
-        double min = pc ? s.PcRiseMin : s.CrRiseMin, max = pc ? s.PcRiseMax : s.CrRiseMax;
-        bool pass = value >= min && value <= max;
-        return new(pass ? As100201JudgeMark.Pass : As100201JudgeMark.Fail, value.ToString("0.00", CultureInfo.InvariantCulture) + " mA");
+        return found;
+    }
+
+    // 帰り(流れ終わり、2026-12-03)。行きを時間で裏返して読む: 流量がしきい値を下回る前の CalmPoints 点の中で、
+    // しきい値以上で一番小さい流量の点(同じ値なら後の点)の 6 点前の電流。下回ったあとの CalmPoints 点は流量が閉じていて、
+    // 電流がなめらかで、行きと逆の向き(PC は下がる、CR は上がる)に動いていること。流量が跳んだ所(流路の切り替え)は読まない。
+    // 区間の中で最後のもの。無ければ null。
+    private static double? RiseBack(IReadOnlyList<double> current, IReadOnlyList<double> flow, int from, int to, bool pc, As100201JudgeSettings s)
+    {
+        double sign = pc ? 1 : -1;
+        double threshold = pc ? s.PcRiseThreshold : s.CrRiseThreshold;
+        double? found = null;
+        for (int i = from + 1; i + s.CalmPoints <= to; i++)
+        {
+            if (!(flow[i - 1] >= threshold && flow[i] < threshold)) continue;
+            if (sign * (current[i + s.CalmPoints - 1] - current[i - 1]) >= 0) continue;
+            bool calm = true;
+            for (int j = i + 1; j < i + s.CalmPoints && calm; j++)
+                calm = Math.Abs(current[j] - current[j - 1]) <= s.CalmStep && flow[j] < threshold;
+            // 流路の切り替えのような流量の跳びがあれば読まない(BackFlowStep)。
+            for (int j = Math.Max(from + 1, i - s.CalmPoints + 1); j <= Math.Min(to - 1, i + s.BackAfterPoints) && calm; j++)
+                calm = Math.Abs(flow[j] - flow[j - 1]) <= s.BackFlowStep;
+            if (!calm) continue;
+            int pick = i - 1;
+            for (int j = i - 2; j >= Math.Max(from, i - s.CalmPoints); j--)
+                if (flow[j] >= threshold && flow[j] < flow[pick]) pick = j;
+            int read = pick - s.RiseOffsetPoints;
+            if (read < from) continue;
+            found = current[read];
+        }
+        return found;
     }
 }

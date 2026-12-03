@@ -59,7 +59,9 @@ internal sealed class As100201PanelProtocol : IDisposable
     //   JUDGEOK:<0|1>:<そろっていない項目の文>(As100201JudgeTally.PanelLine)で知らせる。Tab5 は 0 のあいだ完了ボタンに「判定 未」を出し、
     //   押すと確認の画面。「それでも完了する」は DONE:FORCE。PC は 0 のときの DONE を断る。
     //   「バルブを動かす」→「再調整」の改名とスペーサーの厚さの絞り込み(Tab5 の画面だけ)もこの版で入れる。
-    public const int PanelVersion = 23;
+    // 版 24(2026-12-03、人の要望と選択): 再調整の画面(操作の画面)に「測り直す」。REMEASURE:OPS を送り、PC は止める前の位相で出し直して
+    //   測り始める。Tab5 は 1 画面目へ。
+    public const int PanelVersion = 24;
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null

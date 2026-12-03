@@ -183,8 +183,13 @@
 //   - 1 のときは今までどおり DONE。手直し中は今までどおり完了を押せない
 //   - 「バルブを動かす」→「再調整」の改名とスペーサーの厚さの絞り込み(どちらも 2026-12-03、画面だけ)もこの版で書き込む
 //
+// 版 24(2026-12-03、人の要望と選択。SPEC_調整操作の記録.md「版 24 の変更」): 再調整の画面(操作の画面)に「測り直す」
+//   - 右の列を「戻る」「測り直す」「測定中に動かした」の 3 つにする。「測り直す」は REMEASURE:OPS を送って 1 画面目へ
+//   - PC は再調整で止める前に出していた位相で発振器を出し直して測り始める(「戻る」と発振器のボタンを続けて押すのと同じ)
+//   - 断られたら(止める前の位相が分からない・番号が無いなど)1 画面目のまま理由を出す(発振器のボタンで測り始められる)
+//
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
-//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:23 を返す(この道が今の道になる)
+//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:24 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
@@ -210,6 +215,7 @@
 //   パネル → PC  ACT:REWORK:START|DONE(版 19。手順外の手直しを始める・終えた)
 //   PC → パネル  JUDGEOK:<0|1>:<そろっていない項目の文>  完了の前の判定が合格か(版 23)。NOZZLECHECK: と同じ時と、判定のあとに届く
 //   パネル → PC  DONE:FORCE(版 23。判定が合格になっていないまま完了する)
+//   パネル → PC  REMEASURE:OPS(版 24。再調整の画面の「測り直す」。PC は止める前の位相で測り始める)
 //   PC → パネル  JUDGE:<…>(版 13)/ MAXFLOW:<…>(版 14)  判定・最大流量の確認の結果
 //   パネル → PC  JUDGE(版 13)/ ACT:MAXFLOW:DONE(版 14)
 //   Arduino 向けの AS100201_PING や知らない行は無視する。
@@ -227,7 +233,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:23";  // 版 23。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:24";  // 版 24。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -484,6 +490,7 @@ String describe(const String& line) {
   if (line == "ACT:DEMAG:TAP:CANCEL") return "減磁（ちょんちょん・戻る）";
   if (line == "VALVE") return "再調整";   // 2026-12-03: 名前だけ「バルブを動かす」から変えた(行は VALVE のまま)
   if (line == "REMEASURE") return "測り直す";
+  if (line == "REMEASURE:OPS") return "測り直す（再調整の画面）";   // 版 24
   if (line == "STOP") return "測定停止";
   if (line == "JUDGE") return "判定";   // 版 13
   if (line == "ACT:MAXFLOW:DONE") return "最大流量を確認した";   // 版 14
@@ -603,7 +610,7 @@ bool writeLine(Path path, const char* line) {
 
 // 返事(ACK)を下の帯に出さない行(版 6)。測っている位相は枠で分かり、画面も移るので、知らせは要らない。
 bool quietReply(const String& line) {
-  return line.startsWith("PHASE:") || line == "VALVE" || line == "REMEASURE" || line == "STOP";
+  return line.startsWith("PHASE:") || line == "VALVE" || line == "REMEASURE" || line == "REMEASURE:OPS" || line == "STOP";
 }
 
 // 行を送って返事を待つ。next: 送ったあとに出す画面。送れなければ画面は変えずに知らせる。
@@ -1025,6 +1032,7 @@ void handleLine(Path from, const String& line) {
     if (target.startsWith("ACT:DEMAG:TAP:FAIL") && screen == OPS) screen = TAP;
     // 「バルブを動かす」を断られたら(シリアル番号が入っていない、など)、1 画面目へ戻す(2026-11-27 人の指摘)。
     if (target == "VALVE" && screen == OPS) screen = HOME;
+    // 版 24: 再調整の画面の「測り直す」を断られたら、1 画面目のまま(発振器のボタンで測り始められる)。
     showRefusal(line.substring(4), target.length() ? "受け付けられませんでした" : "記録できませんでした");
     return;
   }
@@ -1342,9 +1350,11 @@ void layoutButtons() {
     addButton(GAP + cw + GAP, y2, cw, ch, B_NOZ_R, "ノズル\nR 側", C_OP);
     addButton(GAP + (cw + GAP) * 2, contentTop, cw, ch, B_SPC_P, "スペーサー\nP 側", C_OP);
     addButton(GAP + (cw + GAP) * 2, y2, cw, ch, B_SPC_R, "スペーサー\nR 側", C_OP);
-    int backH = (bottom - top - GAP) * 2 / 3;
-    addButton(rightX, top, rightW, backH, B_BACK, "戻る", C_BACK);
-    addButton(rightX, top + backH + GAP, rightW, bottom - top - backH - GAP, B_MOVED, "測定中に\n動かした", C_UNSELECTED, movedMark);
+    // 版 24: 右の列は「戻る」「測り直す」「測定中に動かした」の 3 つ(同じ高さ)。測り直すは止める前の位相で測り始めて 1 画面目へ。
+    int rh = (bottom - top - GAP * 2) / 3;
+    addButton(rightX, top, rightW, rh, B_BACK, "戻る", C_BACK);
+    addButton(rightX, top + rh + GAP, rightW, rh, B_REMEASURE, "測り直す", C_BACK);
+    addButton(rightX, top + (rh + GAP) * 2, rightW, bottom - top - (rh + GAP) * 2, B_MOVED, "測定中に\n動かした", C_UNSELECTED, movedMark);
     return;
   }
 
@@ -2103,7 +2113,11 @@ void activate(const Button& b) {
     case B_CLOSE:  screen = HOME; break;
     // 最大流量を確認した(版 14)。PC が止めて保存し(止めた測定ならそれを読み)、結果を MAXFLOW: で返す。それまで②のまま。
     case B_FLOW_DONE: sendCommand("ACT:MAXFLOW:DONE", HOME); break;
-    case B_REMEASURE: sendCommand("REMEASURE", screen); break;   // ノズル・ちょんちょんの画面のまま
+    // 再調整の画面(版 24)は REMEASURE:OPS で 1 画面目へ(PC が止める前の位相で測り始める)。
+    case B_REMEASURE:
+      if (screen == OPS) sendCommand("REMEASURE:OPS", HOME);
+      else sendCommand("REMEASURE", screen);   // ノズル・ちょんちょん・②の画面のまま
+      break;
     // ちょんちょんで合わせた(版 11)。PC は測っていれば止めて保存し、ノズルの確認を最初からにする。1 画面目(確認の画面)へ。
     case B_TAP_DONE: sendOperation("ACT:DEMAG:TAP:DONE", HOME); break;
     case B_ALIGNED: sendOperation(String("ACT:NOZZLE:") + side + ":DONE", HOME); break;

@@ -180,6 +180,11 @@ internal static class FastForwardChecks
         Check(!tracker.IsKnown && fake.Commands[^1] == ":OUTPut:STATe OFF" && Get<(As100201Switch, int)?>(form, "_lastWaveform") is null,
             "return failure: " + string.Join(" | ", fake.Commands));
         Check(!(bool)Call(form, "CanFastForward", pc)!, "fast forward after return failure");
+        // 版 24: 出力を止めても(再調整・一時停止)、最後に出したボタンは覚えておく(再調整の画面の「測り直す」で同じ位相を出す)。
+        Check(Get<As100201Switch?>(form, "_lastOutputPress") is As100201Switch kept && kept.Line == pc.Line, "last output press lost after output off");
+        Call(form, "StopWaveformOutput", "テスト");
+        Check(Get<(As100201Switch, int)?>(form, "_lastWaveform") is null && Get<As100201Switch?>(form, "_lastOutputPress") is As100201Switch kept2 && kept2.Line == pc.Line,
+            "last output press lost after StopWaveformOutput");
         Set(form, "_measurementStarted", false);
     }
 }

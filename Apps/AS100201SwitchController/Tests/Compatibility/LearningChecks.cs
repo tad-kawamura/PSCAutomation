@@ -46,9 +46,10 @@ internal static class LearningChecks
         link.LineSent += sent.Add;
 
         // 並べる行は全部パネルの行として読め、重複がない(版 11: 発振器 6・バルブを動かす・着磁 1・減磁 4(しっかり・ちょんちょん 3)・ノズル 8・測り直す・
-        // スペーサー 4・完了・取消・測定停止・判定(版 13)・最大流量の確認(版 14)・一時停止(版 18)・手順外の手直し 2(版 19)・それでも完了する(版 23))。
+        // スペーサー 4・完了・取消・測定停止・判定(版 13)・最大流量の確認(版 14)・一時停止(版 18)・手順外の手直し 2(版 19)・それでも完了する(版 23)・
+        // 再調整の画面の測り直す(版 24))。
         var lines = As100201VirtualPanelLink.AllCommands.Select(c => c.Line).ToList();
-        Check(lines.Count == 39 && lines.Distinct().Count() == 39 && lines.Contains("PAUSE") && lines.Contains("ACT:REWORK:START") && lines.Contains("ACT:REWORK:DONE") && lines.Contains("ACT:NOZZLE:P:FAIL") && lines.Contains("ACT:DEMAG:TAP:FAIL") && lines.Contains("JUDGE") && lines.Contains("ACT:MAXFLOW:DONE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:0.450:NA:NA") &&
+        Check(lines.Count == 40 && lines.Distinct().Count() == 40 && lines.Contains("REMEASURE:OPS") && lines.Contains("PAUSE") && lines.Contains("ACT:REWORK:START") && lines.Contains("ACT:REWORK:DONE") && lines.Contains("ACT:NOZZLE:P:FAIL") && lines.Contains("ACT:DEMAG:TAP:FAIL") && lines.Contains("JUDGE") && lines.Contains("ACT:MAXFLOW:DONE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:0.450:NA:NA") &&
             lines[0] == "PHASE:PC1" && lines.Contains("VALVE") && lines.Contains("REMEASURE") &&
             lines[^7] == "DONE" && lines[^6] == "DONE:FORCE" && lines[^5] == "UNDO" && lines[^4] == "STOP" && lines[^3] == "JUDGE" && lines[^2] == "ACT:MAXFLOW:DONE" && lines[^1] == "PAUSE", "virtual panel command list");
         Check(!link.Press("ACT:MAG") && received.Count == 0, "pressed before connection");
@@ -156,6 +157,9 @@ internal static class LearningChecks
             As100201WaveformSettings.DcVolts * As100201WaveformSettings.MilliampsPerVolt == 30, "DC settings (0 Vpp, +-5 V = +-30 mA)");
         Check(As100201PanelCommand.TryParse("VALVE", out c) && c.Kind == As100201PanelCommandKind.Valve && c.DisplayName == "再調整", "VALVE");
         Check(As100201PanelCommand.TryParse("REMEASURE", out c) && c.Kind == As100201PanelCommandKind.Remeasure && c.DisplayName == "測り直す", "REMEASURE");
+        // 版 24: 再調整の画面の測り直す。
+        Check(As100201PanelCommand.TryParse("REMEASURE:OPS", out c) && c.Kind == As100201PanelCommandKind.Remeasure && c.FromOperations && c.DisplayName == "測り直す（再調整の画面）" &&
+            As100201PanelCommand.TryParse("REMEASURE", out var plain) && !plain.FromOperations && !As100201PanelCommand.TryParse("REMEASURE:X", out _), "REMEASURE:OPS");
         Check(As100201PanelCommand.TryParse("STOP", out c) && c.Kind == As100201PanelCommandKind.Stop && c.DisplayName == "測定停止", "STOP");
         Check(As100201PanelCommand.TryParse("PAUSE", out c) && c.Kind == As100201PanelCommandKind.Pause && c.DisplayName == "一時停止" &&
             !As100201PanelCommand.TryParse("PAUSE:MOVED", out _), "PAUSE (v18)");
@@ -238,7 +242,9 @@ internal static class LearningChecks
         // 版 21(2026-12-03、最大流量の確認を位相2 の 2 つに。MAXFLOWLIVE:)。版 20 までのスケッチは書き込み直しを求める。
         // 版 22(2026-12-03、外したスペーサーの表示との差。ACT:SPACER が 8 つに)。版 21 までのスケッチは書き込み直しを求める。
         // 版 23(2026-12-03、完了は判定が合格になってから。JUDGEOK: と DONE:FORCE)。版 22 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:23") is null, "panel version 23 rejected");
+        // 版 24(2026-12-03、再調整の画面の測り直す。REMEASURE:OPS)。版 23 までのスケッチは書き込み直しを求める。
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:24") is null, "panel version 24 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:23")?.Contains("版 23") == true, "panel version 23 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:22")?.Contains("版 22") == true, "panel version 22 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:21")?.Contains("版 21") == true, "panel version 21 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:20")?.Contains("版 20") == true, "panel version 20 accepted");
@@ -450,15 +456,15 @@ internal static class LearningChecks
         var settings = new As100201JudgeSettings();
         var r = As100201Judgement.Judge(current, flow, 0.01, [new(true, false, 0), new(false, false, crStart)], settings);
         // PC 立ち上がり: 0.132 を超えるのは 4.88 mA、その 6 点前 = 約 4.74 mA(合格)。CR: 0.143 を超えるのは 8.40 mA、6 点前 = 約 8.54 mA(9.5 未満で不合格)。
-        Check(r.PcRise is { Mark: As100201JudgeMark.Pass } && r.PcRise.Text.StartsWith("4.7", StringComparison.Ordinal), "pc rise: " + r.PcRise);
+        Check(r.PcRise is { Mark: As100201JudgeMark.Pass } && r.PcRise.Text.StartsWith("行き 4.7", StringComparison.Ordinal) && !r.PcRise.Text.Contains("帰り"), "pc rise: " + r.PcRise);
         Check(r.PcRated is { Mark: As100201JudgeMark.Pass, Text: "3.90 / 3.90 L/min" }, "pc rated: " + r.PcRated);
-        Check(r.CrRise.Mark == As100201JudgeMark.Fail && r.CrRise.Text.StartsWith("8.5", StringComparison.Ordinal), "cr rise: " + r.CrRise);
+        Check(r.CrRise.Mark == As100201JudgeMark.Fail && r.CrRise.Text.StartsWith("行き 8.5", StringComparison.Ordinal), "cr rise: " + r.CrRise);
         Check(r.CrRated is { Mark: As100201JudgeMark.Pass, Text: "5.13 / 5.13 L/min" or "5.14 / 5.14 L/min" }, "cr rated: " + r.CrRated);
-        Check(r.LedgerNote().StartsWith("PC 立ち上がり 4.", StringComparison.Ordinal) && r.LedgerNote().Contains("、CR 立ち上がり 8.5") && r.LedgerNote().Contains(" ×、"),
+        Check(r.LedgerNote().StartsWith("PC 立ち上がり 行き 4.", StringComparison.Ordinal) && r.LedgerNote().Contains("、CR 立ち上がり 行き 8.5") && r.LedgerNote().Contains(" ×、"),
             "ledger note: " + r.LedgerNote());
         string line = r.PanelLine();
         string[] items = line[As100201JudgeResult.PanelPrefix.Length..].Split(';');
-        Check(line.StartsWith("JUDGE:O|4.7", StringComparison.Ordinal) && items.Length == 6 && items[1] == "O|3.90 / 3.90 L/min" && items[2].StartsWith("X|8.5", StringComparison.Ordinal) &&
+        Check(line.StartsWith("JUDGE:O|行き 4.7", StringComparison.Ordinal) && items.Length == 6 && items[1] == "O|3.90 / 3.90 L/min" && items[2].StartsWith("X|行き 8.5", StringComparison.Ordinal) &&
             items[4].StartsWith("PC 立ち上がり 3.0〜4.8mA", StringComparison.Ordinal) && items[5].StartsWith("CR 立ち上がり 9.5〜10.8mA", StringComparison.Ordinal) &&
             items[5].Contains("4.6〜6.4L/min"), "panel line: " + line);
         // PC の立ち上がりの範囲は 3.0〜4.8 mA(2026-12-03 人の指示。それまで 3.5〜4.8)。2.5 mA から流れ始める PC は約 3.24 mA で、今は合格(3.5 なら不合格)。
@@ -467,7 +473,40 @@ internal static class LearningChecks
         var earlyJudge = As100201Judgement.Judge(early, earlyFlow, 0.01, [new(true, false, 0)], settings);
         var earlyOld = As100201Judgement.Judge(early, earlyFlow, 0.01, [new(true, false, 0)], settings with { PcRiseMin = 3.5 });
         Check(settings.PcRiseMin == 3.0 && settings.PcRiseMax == 4.8 && earlyJudge.PcRise is { Mark: As100201JudgeMark.Pass } &&
-            earlyJudge.PcRise.Text.StartsWith("3.2", StringComparison.Ordinal) && earlyOld.PcRise.Mark == As100201JudgeMark.Fail, "pc rise 3.0 lower limit: " + earlyJudge.PcRise);
+            earlyJudge.PcRise.Text.StartsWith("行き 3.2", StringComparison.Ordinal) && earlyOld.PcRise.Mark == As100201JudgeMark.Fail, "pc rise 3.0 lower limit: " + earlyJudge.PcRise);
+
+        // 2026-12-03(人の指示「行き帰りどちらかの値が入っていたら OK」): 行き・帰りのどちらかが範囲内なら合格。
+        // 行きは 5.5 mA から流れ(約 6.2 mA で範囲外)、帰りは 3.2 mA で閉じる(下回る前の点の 6 点前 = 約 4.45 mA で範囲内)。
+        // ±30 mA の流量は行き 3.92(範囲内)・帰り 3.22(範囲外)。
+        var hys = new List<double>(); var hysFlow = new List<double>();
+        void HysRamp(double from, double to, Func<double, double> q)
+        {
+            int n = (int)Math.Round(Math.Abs(to - from) / 0.024);
+            for (int i = 0; i <= n; i++) { double x = from + (to - from) * i / n; hys.Add(x); hysFlow.Add(q(x)); }
+        }
+        static double Opening(double x) => x > 5.5 ? (x - 5.5) * 0.16 : 0.05;
+        static double Closing(double x) => x > 3.2 ? (x - 3.2) * 0.12 : 0.05;
+        HysRamp(-5, 30.6, Opening); HysRamp(30.6, -5, Closing);
+        var either = As100201Judgement.Judge(hys, hysFlow, 0.01, [new(true, false, 0)], settings);
+        Check(either.PcRise is { Mark: As100201JudgeMark.Pass } && either.PcRise.Text.StartsWith("行き 6.", StringComparison.Ordinal) &&
+            either.PcRise.Text.Contains(" / 帰り 4.") && either.PcRise.Text.EndsWith(" mA", StringComparison.Ordinal), "rise passes on the way back: " + either.PcRise);
+        Check(either.PcRated is { Mark: As100201JudgeMark.Pass, Text: "3.92 / 3.22 L/min" }, "rated passes on one of the two: " + either.PcRated);
+        var neither = As100201Judgement.Judge(hys, hysFlow, 0.01, [new(true, false, 0)], settings with { PcRiseMax = 4.0, PcRatedMin = 4.0 });
+        Check(neither.PcRise.Mark == As100201JudgeMark.Fail && neither.PcRated.Mark == As100201JudgeMark.Fail, "both out fails: " + neither.LedgerNote());
+        // 帰りだけ読めた(行きの前に測り始めた)。
+        var backOnly = As100201Judgement.Judge(hys.Skip(1000).ToList(), hysFlow.Skip(1000).ToList(), 0.01, [new(true, false, 0)], settings);
+        Check(backOnly.PcRise is { Mark: As100201JudgeMark.Pass } && backOnly.PcRise.Text.StartsWith("帰り 4.", StringComparison.Ordinal), "back only: " + backOnly.PcRise);
+        // 帰りで流路を切り替えた(+25 mA で流量が 1 点で 0 に落ちる。SN161 で見えた)所は、帰りとして読まない。
+        var cut = new List<double>(); var cutFlow = new List<double>();
+        for (int i = 0; i < crStart; i++) { cut.Add(current[i]); cutFlow.Add(flow[i]); }
+        for (int i = 0; i <= 400; i++) { double x = 25 - i * 0.024; cut.Add(x); cutFlow.Add(0.01); }
+        var switched = As100201Judgement.Judge(cut, cutFlow, 0.01, [new(true, false, 0)], settings);
+        Check(switched.PcRise.Text.StartsWith("行き 4.7", StringComparison.Ordinal) && !switched.PcRise.Text.Contains("帰り"), "path switch is not a back: " + switched.PcRise);
+        // CR の帰り(-30 mA から上がっていく所)。9.0 mA で閉じる。
+        var crBack = new List<double>(); var crBackFlow = new List<double>();
+        for (int i = 0; i <= 2100; i++) { double x = -30.6 + i * 0.024; crBack.Add(x); crBackFlow.Add(x < 9.0 ? (9.0 - x) * 0.13 : 0.05); }
+        var crBackJudge = As100201Judgement.Judge(crBack, crBackFlow, 0.01, [new(false, false, 0)], settings);
+        Check(crBackJudge.CrRise.Text.StartsWith("帰り 7.", StringComparison.Ordinal) && crBackJudge.CrRise.Mark == As100201JudgeMark.Fail, "cr back: " + crBackJudge.CrRise);
 
         // 片側だけ・30 mA まで届かない・流量なし・DC。
         var pcOnly = As100201Judgement.Judge(current, flow, 0.01, [new(true, false, 0)], settings);
@@ -620,7 +659,7 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE", out var c) && c.Kind == As100201PanelCommandKind.MaxFlowCheck &&
             c.Operation == As100201Operation.MaxFlow && c.DisplayName == "最大流量を確認した" &&
             !As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE:MOVED", out _) && !As100201PanelCommand.TryParse("ACT:MAXFLOW:START", out _), "MAXFLOW line");
-        Check(As100201PanelProtocol.PanelVersion == 23 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 23");
+        Check(As100201PanelProtocol.PanelVersion == 24 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 24");
 
         // 高い・合う・低い: 判定と同じ模擬の波形(PC +30 mA で 3.90、CR -30 mA で 5.13〜5.14 L/min)。
         var current = new List<double>();
@@ -866,7 +905,7 @@ internal static class LearningChecks
         // 測定を取り消したら、その前(ノズルの操作)に戻るので、次の操作は「直前の測定なし」。
         Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:R:DOWN:0.540:0.550:+2:-1")) == "ACK:ACT:SPACER:R:DOWN:0.540:0.550:+2:-1" &&
             ledger.Rows[^1] is { Operation: "スペーサー R", Direction: "下げる", Thickness: "0.540", RemovedThickness: "0.550", Degree: "差+2μm", RemovedDegree: "差-1μm", Note: "直前の測定なし" }, "spacer after undone measurement: " + ledger.Rows[^1].Note);
-        foreach (string line in new[] { "PHASE:CR2", "VALVE", "REMEASURE", "STOP" })
+        foreach (string line in new[] { "PHASE:CR2", "VALVE", "REMEASURE", "REMEASURE:OPS", "STOP" })
             Check(s.HandleCommand(As100201PanelCommand.Parse(line)) == "ACK:" + line && ledger.Rows[^1].Operation == "スペーサー R", line + " wrote a ledger row");
         Check(s.HandleCommand(undo) == "ACK:UNDO" && ledger.Rows[^1] is { Operation: "スペーサー R", Direction: "下げる", Thickness: "0.540", RemovedThickness: "0.550", Degree: "差+2μm", RemovedDegree: "差-1μm" } &&
             ledger.Rows[^1].Note.EndsWith(" スペーサー R（下げる・0.550→0.540・差+2μm・外した差-1μm）"), "undo spacer");
@@ -1356,7 +1395,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:23";
+        public string HelloReply = "AS100201_PANEL_READY:24";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -1433,7 +1472,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:23";
+        link.HelloReply = "AS100201_PANEL_READY:24";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }
