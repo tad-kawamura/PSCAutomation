@@ -64,6 +64,8 @@ internal sealed class As100201LearningSession
     // 手順外の手直しを始める・終えた(版 19)。
     public const string StopByReworkStart = "手直しを始める";
     public const string StopByReworkDone = "手直しを終えた";
+    // 早送りのあと発振器を 0.02 Hz に戻せなかった(2026-12-03、早送り)。
+    public const string StopByFastForwardFailed = "早送りの戻し失敗";
     // 手直し中の測定の行の備考(版 19。学習側はこの行を使わない)。
     public const string ReworkingNote = "手直し中";
     // 手直し中に断るときの返事(版 19。Tab5 の下の帯に出る)。
@@ -339,15 +341,19 @@ internal sealed class As100201LearningSession
     //   countProblem: 測定中なのに点数を読めなかったときの理由
     // 押した行は個体の数え方・「直前の測定なし」・取消の対象を変えない(調整の操作ではないため)。
     // 書けなければ測定の行と同じく覚えておいて止め、「再試行」で書き直す。
-    public void WaveformRestarted(string side, string phase, double? secondsSinceStart, long? pointCount, string? countProblem = null)
+    // extraNote: 早送り(2026-12-03)の様子(「早送り 0.2Hz・3.1 秒・着いた点 N」「跳ばした」など)。備考の最後に足す。
+    // pressedAt: 早送りは着いてから書くので、押した時刻を渡す(無ければ今)。
+    public void WaveformRestarted(string side, string phase, double? secondsSinceStart, long? pointCount, string? countProblem = null,
+        string? extraNote = null, DateTime? pressedAt = null)
     {
-        DateTime now = _clock();
+        DateTime now = pressedAt ?? _clock();
         var culture = System.Globalization.CultureInfo.InvariantCulture;
         var notes = new List<string> { now.ToString("HH:mm:ss.fff", culture) };
         if (secondsSinceStart is double seconds) notes.Add("F8 から " + seconds.ToString("0.000", culture) + " 秒");
         else notes.Add("測定していないとき");
         if (pointCount is long count) notes.Add($"点数 {count}（xdt の {count + 1} 点目から後）");
         else if (countProblem is not null) notes.Add("点数を読めず：" + countProblem);
+        if (extraNote is { Length: > 0 }) notes.Add(extraNote);
         var row = new As100201LedgerRow(now, As100201LedgerEventKind.Pressed)
         {
             SerialNumber = SerialNumber ?? "",

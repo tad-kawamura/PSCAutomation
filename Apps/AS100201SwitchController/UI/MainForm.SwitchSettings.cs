@@ -12,6 +12,8 @@ internal sealed partial class MainForm : Form
     private readonly NumericUpDown _crDoublePhaseInput = new();
     private readonly NumericUpDown _pcTriplePhaseInput = new();
     private readonly NumericUpDown _crTriplePhaseInput = new();
+    // 早送りの速さ(2026-12-03 承認。0 で早送りしない = 今までどおり跳ばす。0.05〜1 Hz)。
+    private readonly NumericUpDown _fastForwardInput = new();
     private readonly Button _resetSwitchSettingsButton = new();
     // 位相の右に、Tab5 のボタンに出る電流(例 °（Tab5：+25.5mA↑）)を出す(版 7、2026-11-27)。入力は ° のまま(人の決定)。
     private readonly Label[] _phaseUnitLabels = new Label[6];
@@ -34,7 +36,7 @@ internal sealed partial class MainForm : Form
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Dock = DockStyle.Fill,
             ColumnCount = 9,
-            RowCount = 2
+            RowCount = 3
         };
         for (int i = 0; i < panel.ColumnCount; i++) panel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
@@ -47,6 +49,9 @@ internal sealed partial class MainForm : Form
         _phaseUnitLabels[3] = AddSetting(panel, 1, 0, "CR 位相1", _crSinglePhaseInput, "°");
         _phaseUnitLabels[4] = AddSetting(panel, 1, 3, "CR 位相2", _crDoublePhaseInput, "°");
         _phaseUnitLabels[5] = AddSetting(panel, 1, 6, "CR 位相3", _crTriplePhaseInput, "°");
+        ConfigureNumber(_fastForwardInput, 2, 0.05m, 0, (decimal)As100201SwitchSettings.MaxFastForwardHz);
+        var fastForwardUnit = AddSetting(panel, 2, 0, "早送り", _fastForwardInput, "Hz（測っている間に押したとき。0 で跳ばす）");
+        panel.SetColumnSpan(fastForwardUnit, 7);
 
         _resetSwitchSettingsButton.AutoSize = true;
         _resetSwitchSettingsButton.Text = "初期値に戻す";
@@ -99,6 +104,7 @@ internal sealed partial class MainForm : Form
             _crDoublePhaseInput.Value = _switchSettings.CrDoublePhaseDegrees;
             _pcTriplePhaseInput.Value = _switchSettings.PcTriplePhaseDegrees;
             _crTriplePhaseInput.Value = _switchSettings.CrTriplePhaseDegrees;
+            _fastForwardInput.Value = (decimal)_switchSettings.FastForwardHz;
             int[] degrees = [_switchSettings.PcSinglePhaseDegrees, _switchSettings.PcDoublePhaseDegrees, _switchSettings.PcTriplePhaseDegrees,
                 _switchSettings.CrSinglePhaseDegrees, _switchSettings.CrDoublePhaseDegrees, _switchSettings.CrTriplePhaseDegrees];
             for (int i = 0; i < degrees.Length; i++)
@@ -118,7 +124,15 @@ internal sealed partial class MainForm : Form
             CrDoublePhaseDegrees = (int)_crDoublePhaseInput.Value,
             PcTriplePhaseDegrees = (int)_pcTriplePhaseInput.Value,
             CrTriplePhaseDegrees = (int)_crTriplePhaseInput.Value,
+            FastForwardHz = FastForwardFromInput(),
         }, null);
+    }
+
+    // 0 より大きく 0.05 未満は 0.05 にする(0 は早送りしない)。
+    private double FastForwardFromInput()
+    {
+        double hz = (double)_fastForwardInput.Value;
+        return hz > 0 && hz < As100201SwitchSettings.MinFastForwardHz ? As100201SwitchSettings.MinFastForwardHz : hz;
     }
 
     private void ApplySwitchSettings(As100201SwitchSettings settings, string? reason)
@@ -130,7 +144,8 @@ internal sealed partial class MainForm : Form
 
         AppendLog($"位相の設定{(reason is null ? "を変更" : "：" + reason)}：" +
             $"PC 位相1 {settings.PcSinglePhaseDegrees}°・位相2 {settings.PcDoublePhaseDegrees}°・位相3 {settings.PcTriplePhaseDegrees}°、" +
-            $"CR 位相1 {settings.CrSinglePhaseDegrees}°・位相2 {settings.CrDoublePhaseDegrees}°・位相3 {settings.CrTriplePhaseDegrees}°（次に押したときから効きます）");
+            $"CR 位相1 {settings.CrSinglePhaseDegrees}°・位相2 {settings.CrDoublePhaseDegrees}°・位相3 {settings.CrTriplePhaseDegrees}°、" +
+            (settings.FastForwardHz > 0 ? $"早送り {settings.FastForwardHz:0.00}Hz" : "早送りしない（跳ばす）") + "（次に押したときから効きます）");
         // Tab5 のボタンの名前を変える。
         SendPanelState();
 

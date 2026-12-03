@@ -338,6 +338,7 @@ internal sealed partial class MainForm : Form
     // 測っていれば止めて、そこまでの波形を測定の行にする(xdt は LOGGER が停止に戻ったときに保存する)。
     private void StopForPanel(As100201PanelCommand command, string trigger)
     {
+        EndFastForward(command.DisplayName);   // 早送りの途中なら、先に 0.02 Hz に戻す(2026-12-03 人の決定)
         if (!_measurementStarted || !_logger.IsInitialized || !_templateLoaded) return;
         // 保存できず止まっているときも止める(測定の行は覚えておく)。
         _logger.Stop();
@@ -372,6 +373,12 @@ internal sealed partial class MainForm : Form
             return;
         }
         _panel!.TrySend(As100201PanelProtocol.Ack(command));
+        // 測っている間は、跳ばさずに早送りする(2026-12-03 人の承認。SPEC.md「追加: 早送り」)。処理中にしない(押し直しを受け付ける)。
+        if (keepMeasuring && CanFastForward(press))
+        {
+            StartFastForward(press, name);
+            return;
+        }
         _ = RunPanelSequenceAsync(name, async cancel =>
         {
             if (!await RestartWaveformAsync(press, cancel)) return;
@@ -545,6 +552,7 @@ internal sealed partial class MainForm : Form
         string purpose = "保存してから測り直します", string giveUp = "新しい測定を始めませんでした",
         string panelFailure = "測り始められませんでした", Action? afterStop = null)
     {
+        EndFastForward(name);   // 早送りの途中なら、先に 0.02 Hz に戻す(2026-12-03 人の決定)
         _logger.Stop();
         _measurementState.ReadAfter = 0;
         AppendLog($"{name}：WAVE LOGGER へ停止を要求しました（{purpose}）。");

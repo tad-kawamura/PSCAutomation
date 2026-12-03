@@ -47,6 +47,7 @@ internal sealed partial class MainForm : Form
     {
         RunOperation("雛形削除", () =>
         {
+            EndFastForward("雛形の削除");
             RefreshLoggerState();
             if (_measurementStarted)
             {

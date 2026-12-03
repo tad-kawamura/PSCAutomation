@@ -118,6 +118,17 @@ public sealed class Wf1973ContinuousSession : IDisposable
         return true;
     }
 
+    // 出したまま周波数だけを変える(2026-12-03 追加。AS100201SwitchController の早送り)。
+    // 振幅・位相・オフセット・形・出力の ON / OFF は送らない。WF1973 は波形をつないだまま速さだけ変える
+    // (2026-12-03 に AS100201 の治具で、0.02 → 0.2 → 0.5 → 1 → 0.02 Hz と変えた前後で電流に段が無いことを確かめた)。
+    public void SetFrequency(double frequencyHz)
+    {
+        if (!double.IsFinite(frequencyHz) || frequencyHz <= 0)
+            throw new ArgumentOutOfRangeException(nameof(frequencyHz), frequencyHz, "周波数は 0 より大きい値にしてください。");
+        var instrument = _instrument ?? throw new ObjectDisposedException(nameof(Wf1973ContinuousSession));
+        instrument.Write(":SOURce:FREQuency:FIXed " + frequencyHz.ToString(CultureInfo.InvariantCulture));
+    }
+
     // 出力を OFF にする(2026-12-01 追加。AS100201SwitchController の「バルブを動かす」で指令信号を止めるため)。
     // 振幅・周波数・オフセット・位相・形は変えない。次の StartWithPhaseAsync で出力を ON に戻す。
     public void StopOutput()

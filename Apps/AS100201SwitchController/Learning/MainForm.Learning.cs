@@ -317,9 +317,12 @@ internal sealed partial class MainForm : Form
 
     // 直前に WF1973 へ送った側と位相(測定の行に書く)。出力は次の押下まで続くので、最後の押下をそのまま使う。
     // 版 6 で 2 回押しをやめ、位相ごとのボタンにした。台帳の「側」は PC / PC（位相2）/ CR / CR（位相2）、xdt の名前は PC / PC2 / CR / CR2。
-    private (string Side, string SideCode, string Phase) DescribeCurrentWaveform()
+    private (string Side, string SideCode, string Phase) DescribeCurrentWaveform() =>
+        _lastWaveform is (As100201Switch press, int phase) ? DescribeWaveform(press, phase) : ("", "", "");
+
+    // 押したボタンと位相の、台帳の側・ファイル名の記号・位相の列(早送りの「押した」行でも使う。2026-12-03)。
+    private static (string Side, string SideCode, string Phase) DescribeWaveform(As100201Switch press, int phase)
     {
-        if (_lastWaveform is not (As100201Switch press, int phase)) return ("", "", "");
         // DC(版 12、2026-12-01 人の決定): 側「DC+5V」「DC-5V」、ファイル名 DCP / DCN、位相の列は「DC」。
         if (press.Kind == As100201PressKind.Dc)
             return press.Button == "PC_go" ? ("DC+5V", "DCP", "DC") : ("DC-5V", "DCN", "DC");
@@ -385,7 +388,9 @@ internal sealed partial class MainForm : Form
                 if (count is long start) AddMeasurementSegment(start);
                 else _measurementSegmentsKnown = false;
             }
-            _learning.WaveformRestarted(side, phase, seconds, count, problem);
+            _learning.WaveformRestarted(side, phase, seconds, count, problem,
+                // 測っている間に跳ばしたときは、そう書く(早送りの行と見分けるため。2026-12-03)。
+                extraNote: _measurementStarted ? "跳ばした" : null);
         }
         catch (Exception ex)
         {

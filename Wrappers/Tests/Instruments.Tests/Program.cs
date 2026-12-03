@@ -258,7 +258,17 @@ void Same(IEnumerable<string> actual, string[] expected, string name)
     await failureSession.StartWithPhaseAsync(continuous, 165, () => false);
     Check(failed.Commands[^1] == ":OUTPut:STATe ON", "失敗した開始を出力 ON 済みとみなした");
     Fails<ArgumentOutOfRangeException>(() => wf.StartWithPhaseAsync(continuous, 360, () => false).GetAwaiter().GetResult(), "位相の範囲");
+    // 周波数だけを変える(2026-12-03 追加。早送り): 周波数の 1 行だけを送り、振幅・位相・出力は送らない
+    fake.Commands.Clear();
+    wf.SetFrequency(0.2);
+    wf.SetFrequency(0.02);
+    Same(fake.Commands, new[] { ":SOURce:FREQuency:FIXed 0.2", ":SOURce:FREQuency:FIXed 0.02" }, "周波数だけの変更");
+    Fails<ArgumentOutOfRangeException>(() => wf.SetFrequency(0), "周波数 0");
+    Fails<ArgumentOutOfRangeException>(() => wf.SetFrequency(double.NaN), "周波数 NaN");
+    Check(fake.Commands.Count == 2, "範囲外の周波数を送った");
+    Console.WriteLine("PASS Wf1973ContinuousSession.SetFrequency: 出したまま周波数の 1 行だけを送る");
     wf.Dispose();
+    Fails<ObjectDisposedException>(() => wf.SetFrequency(0.2), "Dispose 後の周波数の変更");
     Check(!wf.IsConnected && fake.Disposals == 1, "Dispose で通信を 1 回解放する");
     Fails<ObjectDisposedException>(() => wf.QueryIdentity(), "Dispose 後の問い合わせ");
     Console.WriteLine("PASS Wf1973ContinuousSession: 初期化・位相同期の再開始・中断・送信失敗・解放が元と同じ");

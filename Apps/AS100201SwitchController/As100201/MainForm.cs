@@ -92,6 +92,9 @@ internal sealed partial class MainForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        // 早送りの途中なら、0.02 Hz に戻してから閉じる(戻せなければ出力 OFF を試す。2026-12-03)。
+        try { EndFastForward("アプリを閉じる"); }
+        catch (Exception ex) { ArduinoDiagnosticLog.Write("CLOSE", "早送りの後始末に失敗：" + ex.Message); }
         _closing = true;
         ++_waveformRequestVersion;
         _panelSequenceCancel?.Cancel();

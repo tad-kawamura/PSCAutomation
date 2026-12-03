@@ -125,7 +125,8 @@ internal sealed record As100201MaxFlowResult(As100201MaxFlowItem Pc, As100201Max
 }
 
 // 1 本の xdt の中の区間(版 8 から PC と CR が混ざる)。Start は xdt の何点目から(0 始まり。台帳の「押した」行の点数)。
-internal readonly record struct As100201JudgeSegment(bool Pc, bool Dc, long Start);
+// Skip(早送り、2026-12-03)は、早送りの途中(押した点から着いた点まで)で、判定・最大流量の確認では読まない。
+internal readonly record struct As100201JudgeSegment(bool Pc, bool Dc, long Start, bool Skip = false);
 
 // 判定の計算(機器なしで確かめられるよう、電流と流量の配列だけを受け取る)。
 internal static class As100201Judgement
@@ -161,12 +162,13 @@ internal static class As100201Judgement
     }
 
     // 区間の書き方(確かめる道具用): 「P0,C742」「PD0」のように、P(PC)/ C(CR)、DC なら D、xdt の何点目から。
+    // 早送りの途中は S(例「P0,S1000,C1210」。2026-12-03)。
     public static List<As100201JudgeSegment> ParseSegments(string text) =>
         text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(part =>
         {
-            bool pc = part[0] switch { 'P' => true, 'C' => false, _ => throw new FormatException("区間は P か C で始めます: " + part) };
+            bool pc = part[0] switch { 'P' => true, 'C' => false, 'S' => false, _ => throw new FormatException("区間は P か C で始めます: " + part) };
             bool dc = part.Length > 1 && part[1] == 'D';
-            return new As100201JudgeSegment(pc, dc, long.Parse(part[(dc ? 2 : 1)..], CultureInfo.InvariantCulture));
+            return new As100201JudgeSegment(pc, dc, long.Parse(part[(dc ? 2 : 1)..], CultureInfo.InvariantCulture), part[0] == 'S');
         }).ToList();
 
     public static As100201JudgeResult Judge(IReadOnlyList<double> current, IReadOnlyList<double> flow, double intervalSeconds,
@@ -217,6 +219,7 @@ internal static class As100201Judgement
             int from = (int)Math.Clamp(ordered[k].Start, 0, count);
             int to = k + 1 < ordered.Count ? (int)Math.Clamp(ordered[k + 1].Start, 0, count) : count;
             from = Math.Max(from, skip);
+            if (ordered[k].Skip) continue;   // 早送りの途中は読まない
             if (to - from >= 2) ranges.Add((ordered[k].Pc, ordered[k].Dc, from, to));
         }
         return ranges;

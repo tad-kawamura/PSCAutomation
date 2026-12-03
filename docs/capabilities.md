@@ -63,6 +63,7 @@
   - 波形の形を指定して接続(`Connect(GeneratorWaveform)`、2026-11-04 追加): 接続時に出力 OFF のまま形(今は三角波・対称 50% だけ)を送り、`*OPC?` で確かめる。別のアプリが DC などにした WF1973 でも正しく出る。`Connect()` は元のまま形を送らない
   - 接続したまま形だけ送り直す(`SetWaveform(GeneratorWaveform)`、2026-11-04 追加): 出力・振幅・オフセット・位相は変えない。出力中に呼んだときの出力の乱れは確かめていない
   - 出力だけ OFF にする(`StopOutput()`、2026-12-01 追加): `:OUTPut:STATe OFF` だけを送り、振幅・周波数・オフセット・位相・形は変えない。次の `StartWithPhaseAsync` で出力 ON に戻る。AS100201SwitchController の「バルブを動かす」で使う(模擬で確認。2026-12-01 に AS100201SwitchController の実機で、止まることと次の押下で出直すことを人が確認)
+  - 出したまま周波数だけを変える(`SetFrequency(double)`、2026-12-03 追加): `:SOURce:FREQuency:FIXed` の 1 行だけを送り、振幅・位相・オフセット・形・出力は変えない。WF1973 は波形をつないだまま速さだけ変える(2026-12-03 に AS100201 の治具で、0.02・0.2・0.5・1 Hz の切り替えの前後に段が無いことを確かめた)。AS100201SwitchController の早送りで使う(模擬で確認。アプリに組み込んだ形の実機確認はまだ)
 - DC(`Wf1973DcSource`、元 NoiseTest): 接続時に DC 波形・0V にして確認。出力を切らずにオフセット電圧だけ変える(`SetOffsetVolts`、±10V、0.1mV 単位、本体エラーを確認)。出力 ON(`SetOutput(true)`)の後 50ms 待つ。AS110 では **1V = 6mA** の電流指令に使う
 - どれも `Dispose` 時に出力 OFF を試みる(タイムアウト 500ms、失敗しても解放は続ける)。連続(`Wf1973ContinuousSession`)だけは元のとおり出力 OFF を送らない
 

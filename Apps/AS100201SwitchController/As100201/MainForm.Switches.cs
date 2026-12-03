@@ -29,6 +29,8 @@ internal sealed partial class MainForm : Form
     // LOGGER を止める(状態が読めなくても送る)。測定中だったら測定の行を書いてから状態を読む(停止に戻っていれば xdt も保存する)。
     private void StopMeasurement(string trigger, string name)
     {
+        // 早送りの途中なら、先に 0.02 Hz に戻す(2026-12-03 人の決定)。
+        EndFastForward(name);
         if (!_logger.IsInitialized)
         {
             AppendLog($"{name}：WAVE LOGGER が初期化されていないため止めるものがありません。");
@@ -91,11 +93,13 @@ internal sealed partial class MainForm : Form
     // 次に発振器のボタンを押せば、StartWithPhaseAsync が出力を ON に戻す。失敗してもログに出すだけで、バルブを動かすの記録は続ける。
     private void StopWaveformOutput(string reason)
     {
+        EndFastForward(reason);
         if (_wf1973 is null) return;
         ++_waveformRequestVersion;   // 途中の出し直しがあれば残りを送らせない
         try
         {
             _wf1973.StopOutput();
+            _phaseTracker.Forget();   // 出していないので位相は分からない(次は跳ばす。早送り)
             _lastWaveform = null;    // 出していないので、次の測定に前の位相を書かない
             AppendLog($"WF1973 出力停止：{reason}");
         }
@@ -110,6 +114,9 @@ internal sealed partial class MainForm : Form
     {
         if (_wf1973 is null) throw new InvalidOperationException("発振器（WF1973）が接続されていません。");
         int version = ++_waveformRequestVersion;
+        // 早送りの途中(DC を押したなど)なら先に 0.02 Hz に戻す。出し直しが終わるまで位相は分からないことにする(早送り)。
+        EndFastForward(PanelButtonName(pressed) + " の出し直し");
+        _phaseTracker.Forget();
         // DC(版 12)は位相を持たない(振幅 0V・オフセット ±5V。位相は 0 で送る)。
         bool dc = pressed.Kind == As100201PressKind.Dc;
         int phase = dc ? 0 : _switchSettings.GetPhase(pressed);
@@ -130,6 +137,8 @@ internal sealed partial class MainForm : Form
                 if (!completed || IsDisposed) return false;
                 if (step.OffsetVolts == 0) _wf1973OffsetMayBeSet = false;
             }
+            if (dc) _phaseTracker.Forget();
+            else _phaseTracker.Restarted(phase, settings.FrequencyHz, System.Diagnostics.Stopwatch.GetTimestamp());
             _lastWaveform = (pressed, phase);
             if (_measurementStarted) RememberMeasurementWaveform();
             AppendLog(dc ? $"WF1973 出力開始：{name}（振幅 0V・オフセット {settings.OffsetVolts:+0.0;-0.0}V）" : $"WF1973 出力開始：{name}（位相 {phase}°）");

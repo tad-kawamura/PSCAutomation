@@ -20,6 +20,8 @@ internal static class As100201WaveformSettings
     public const int DoubleWaitMilliseconds = 250;
     public const double AmplitudeVpp = 10.2;
     public const double FrequencyHz = 0.02;
+    // 早送りの速さの初期値(2026-12-03 承認。実機で 0.2 Hz なら輪のずれ約 0.3 mA・最長 5 秒。画面で 0・0.05〜1 Hz に変えられる)。
+    public const double FastForwardHz = 0.2;
     public const double OffsetVolts = 0;
     // DC のボタン(版 12、2026-12-01 人の要望。最大流量を見る): 振幅 0V・オフセット ±5V(= ±30mA 固定)。
     // WF1973 は DC の形にしなくても、振幅 0V とオフセットで直流を出せる(人の説明。SDG1032X とは違う)。三角波のまま送るので、

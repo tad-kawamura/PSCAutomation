@@ -110,7 +110,8 @@ internal sealed partial class MainForm : Form
                 CaptureFailed("LOGGER の状態を読めません：" + ex.Message);
                 return;
             }
-            var (side, _, phase) = DescribeCurrentWaveform();
+            // 早送りの途中の行は「側」を「早送り」にする(2026-12-03。学習で読まないため)。位相は向かっている位相。
+            var (side, _, phase) = _fastForward is { } run ? ("早送り", "", run.Phase.ToString(System.Globalization.CultureInfo.InvariantCulture)) : DescribeCurrentWaveform();
             failure = capture.Tick(state, now, side, phase);
         }
         finally { _captureTickBusy = false; }
@@ -126,6 +127,7 @@ internal sealed partial class MainForm : Form
         {
             if (_measurementStarted && _logger.IsInitialized)
             {
+                EndFastForward("取り込み異常");
                 _logger.Stop();
                 _measurementState.ReadAfter = 0;
                 AppendLog("取り込み異常のため WAVE LOGGER へ停止を要求しました。");

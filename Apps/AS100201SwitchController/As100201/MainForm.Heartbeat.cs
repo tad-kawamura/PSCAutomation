@@ -43,6 +43,7 @@ internal sealed partial class MainForm : Form
                 {
                     _wf1973.Dispose();
                     _wf1973 = null;
+                    _phaseTracker.Forget();   // 早送りの途中なら、着いた時に戻せず測定を止める
                     ++_waveformRequestVersion;
                     throw;
                 }

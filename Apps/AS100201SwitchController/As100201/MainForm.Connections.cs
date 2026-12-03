@@ -93,6 +93,7 @@ internal sealed partial class MainForm : Form
                 AppendLog("接続確認開始：発振器／LOGGER を起動し、続けてタッチパネルを確認します。");
                 LogProcessStartupTime("接続確認開始まで");
                 var preparationTimer = Stopwatch.StartNew();
+                EndFastForward("接続確認");   // 早送りの途中なら、先に 0.02 Hz に戻す(2026-12-03)
                 if (_measurementState.MeasurementStarted && _logger.IsInitialized)
                 {
                     // LOGGERを閉じてCOMが無効になっていても、再接続へ進む。
@@ -123,6 +124,7 @@ internal sealed partial class MainForm : Form
                 var wfTimer = Stopwatch.StartNew();
                 if (_wf1973 is null)
                 {
+                    _phaseTracker.Forget();   // つなぎ直すと出力 OFF から(早送り)
                     try { _wf1973 = Wf1973ContinuousSession.Connect(As100201WaveformSettings.Waveform); }
                     catch (Exception ex) { failures.Add("発振器: " + ex.Message); }
                 }
@@ -139,6 +141,7 @@ internal sealed partial class MainForm : Form
                     }
                     catch (Exception ex)
                     {
+                        _phaseTracker.Forget();
                         _wf1973.Dispose();
                         _wf1973 = null;
                         failures.Add("発振器: " + ex.Message);

@@ -11,6 +11,9 @@ internal sealed record As100201SwitchSettings
     public const int MinPhaseDegrees = 0;
     public const int MaxPhaseDegrees = 359;
     public const string FileName = "AS100201SwitchController.settings.json";
+    // 早送りの速さ(2026-12-03 承認。SPEC.md「追加: 早送り」)。0 なら早送りせずに今までどおり跳ばす。
+    public const double MinFastForwardHz = 0.05;
+    public const double MaxFastForwardHz = 1.0;
 
     public int DoubleWaitMilliseconds { get; init; } = As100201WaveformSettings.DoubleWaitMilliseconds;
     public int PcSinglePhaseDegrees { get; init; } = As100201WaveformSettings.PcPhaseDegrees;
@@ -20,6 +23,8 @@ internal sealed record As100201SwitchSettings
     // 位相3(版 8)。今までの設定ファイルに無ければ初期値になる。
     public int PcTriplePhaseDegrees { get; init; } = As100201WaveformSettings.PcTriplePhaseDegrees;
     public int CrTriplePhaseDegrees { get; init; } = As100201WaveformSettings.CrTriplePhaseDegrees;
+    // 早送りの速さ(Hz)。今までの設定ファイルに無ければ初期値になる。
+    public double FastForwardHz { get; init; } = As100201WaveformSettings.FastForwardHz;
 
     public static As100201SwitchSettings Defaults { get; } = new();
 
@@ -33,6 +38,16 @@ internal sealed record As100201SwitchSettings
         ("CR_go", As100201PressKind.Triple) => CrTriplePhaseDegrees,
         _ => throw new ArgumentOutOfRangeException(nameof(press), press.Line, "位相を持たないスイッチです。")
     };
+
+    // 早送りの速さは 0(早送りしない)か 0.05〜1 Hz。
+    public static bool IsValidFastForward(double hz) => hz == 0 || (hz >= MinFastForwardHz && hz <= MaxFastForwardHz);
+
+    private static double FastForward(double value, List<string> problems)
+    {
+        if (IsValidFastForward(value)) return value;
+        problems.Add($"{nameof(FastForwardHz)}={value}");
+        return Defaults.FastForwardHz;
+    }
 
     // 範囲外の項目だけ初期値にする。直した項目名を problems に入れる。
     public As100201SwitchSettings Normalize(List<string> problems)
@@ -58,6 +73,7 @@ internal sealed record As100201SwitchSettings
             CrDoublePhaseDegrees = Phase(CrDoublePhaseDegrees, Defaults.CrDoublePhaseDegrees, nameof(CrDoublePhaseDegrees)),
             PcTriplePhaseDegrees = Phase(PcTriplePhaseDegrees, Defaults.PcTriplePhaseDegrees, nameof(PcTriplePhaseDegrees)),
             CrTriplePhaseDegrees = Phase(CrTriplePhaseDegrees, Defaults.CrTriplePhaseDegrees, nameof(CrTriplePhaseDegrees)),
+            FastForwardHz = FastForward(FastForwardHz, problems),
         };
     }
 }
