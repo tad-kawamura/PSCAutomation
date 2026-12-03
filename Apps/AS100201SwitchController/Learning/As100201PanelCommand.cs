@@ -115,6 +115,10 @@ internal readonly record struct As100201PanelCommand(
     // スペーサーで外した厚さ(箱の表示 mm。版 15)。スペーサー以外は空。
     public string RemovedThickness { get; init; } = "";
 
+    // スペーサーで外した厚さの表示との差(版 22。「差-1μm」「差0μm」「差未測定」)。スペーサー以外は空。
+    // 入れた厚さの差は今までどおり Degree(台帳の「程度」の列)。
+    public string RemovedDegree { get; init; } = "";
+
     // 押されたボタンのノズルの側(ノズルの行・戻るのとき 'P' / 'R'。それ以外は null)。
     public char? NozzleSide => Operation switch
     {
@@ -184,7 +188,7 @@ internal readonly record struct As100201PanelCommand(
             // 減磁(版 11 のちょんちょん)は程度を先に書く(例「減磁（ちょんちょん・合わせ始め）」)。
             string[] parts = Operation == As100201Operation.Demagnetize
                 ? [Degree, NozzleStepText, Moved ? MovedText : ""]
-                : [NozzleStepText, Direction, ThicknessText(RemovedThickness, Thickness), Degree, Moved ? MovedText : ""];
+                : [NozzleStepText, Direction, ThicknessText(RemovedThickness, Thickness), Degree, RemovedDegreeText(RemovedDegree), Moved ? MovedText : ""];
             string details = string.Join("・", parts.Where(s => s.Length > 0));
             return details.Length == 0 ? name : $"{name}（{details}）";
         }
@@ -193,6 +197,9 @@ internal readonly record struct As100201PanelCommand(
     // スペーサーの厚さの説明(版 15)。外した厚さがあれば「0.550→0.540」、なければ入れた厚さだけ(版 14 までの行)。
     public static string ThicknessText(string removed, string inserted) =>
         removed.Length > 0 && inserted.Length > 0 ? $"{removed}→{inserted}" : inserted;
+
+    // 外した厚さの差の説明(版 22)。ログ・取消の説明で入れた厚さの差と見分けるため「外した」を前に付ける(例「外した差-1μm」)。
+    public static string RemovedDegreeText(string removedDegree) => removedDegree.Length > 0 ? "外した" + removedDegree : "";
 
     public static string PhaseDisplayName(string button) => button switch
     {
@@ -296,12 +303,15 @@ internal readonly record struct As100201PanelCommand(
                 result = new(line, As100201PanelCommandKind.Operation, As100201Operation.Rework, "",
                     parts[2] == "START" ? ReworkStartDegree : ReworkDoneDegree) { PhaseButton = "" };
                 return true;
-            // 版 20: 5 つ目は入れた厚さ、6 つ目は外した厚さ、7 つ目は入れた厚さの表示との差(版 15〜19 の差なしの形は受け付けない)。
-            case "SPACER" when parts.Length == 7 && parts[2] is "P" or "R" && parts[3] is "UP" or "DOWN" &&
-                IsThickness(parts[4]) && IsThickness(parts[5]) && TryDescribeDifference(parts[6], out string difference):
+            // 版 20: 5 つ目は入れた厚さ、6 つ目は外した厚さ、7 つ目は入れた厚さの表示との差。
+            // 版 22: 8 つ目に外した厚さの表示との差(版 20・21 の 7 つの形、版 15〜19 の差なしの形は受け付けない)。
+            case "SPACER" when parts.Length == 8 && parts[2] is "P" or "R" && parts[3] is "UP" or "DOWN" &&
+                IsThickness(parts[4]) && IsThickness(parts[5]) && TryDescribeDifference(parts[6], out string difference) &&
+                TryDescribeDifference(parts[7], out string removedDifference):
                 result = new(line, As100201PanelCommandKind.Operation,
                     parts[2] == "P" ? As100201Operation.SpacerP : As100201Operation.SpacerR,
-                    parts[3] == "UP" ? "上げる" : "下げる", difference, parts[4]) { PhaseButton = "", RemovedThickness = parts[5] };
+                    parts[3] == "UP" ? "上げる" : "下げる", difference, parts[4])
+                    { PhaseButton = "", RemovedThickness = parts[5], RemovedDegree = removedDifference };
                 return true;
             default:
                 return false;

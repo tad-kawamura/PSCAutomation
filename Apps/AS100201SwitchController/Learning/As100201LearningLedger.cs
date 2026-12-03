@@ -20,10 +20,11 @@ internal enum As100201LedgerEventKind
 // 空の列は空文字のまま出す(列の位置を変えない)。既存の行は書き換えず、追記だけ(取消も「取消の行」を足す)。
 // 2026-11-26: 「日時」の次に「シリアル番号」の列を足した(全部の行に、その時点の番号が入る)。
 // 版 15(2026-12-01): 「厚さ」の次に「外した厚さ」の列を足した(スペーサーで外した厚さ。「厚さ」は入れた厚さ)。
+// 版 22(2026-12-03): 「外した厚さ」の次に「外した厚さの差」の列を足した(外した厚さの表示との差。入れた厚さの差は今までどおり「程度」)。
 internal sealed record As100201LedgerRow(DateTime Time, As100201LedgerEventKind Kind)
 {
     public static readonly string[] Columns =
-        ["日時", "シリアル番号", "種類", "側", "位相", "停止のきっかけ", "操作", "方向", "程度", "厚さ", "外した厚さ", "ファイル", "備考"];
+        ["日時", "シリアル番号", "種類", "側", "位相", "停止のきっかけ", "操作", "方向", "程度", "厚さ", "外した厚さ", "外した厚さの差", "ファイル", "備考"];
 
     public string SerialNumber { get; init; } = "";
     public string Side { get; init; } = "";
@@ -34,6 +35,7 @@ internal sealed record As100201LedgerRow(DateTime Time, As100201LedgerEventKind 
     public string Degree { get; init; } = "";
     public string Thickness { get; init; } = "";
     public string RemovedThickness { get; init; } = "";
+    public string RemovedDegree { get; init; } = "";
     public string File { get; init; } = "";
     public string Note { get; init; } = "";
 
@@ -51,7 +53,7 @@ internal sealed record As100201LedgerRow(DateTime Time, As100201LedgerEventKind 
     public string TimeText => Time.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
 
     public string[] ToFields() =>
-        [TimeText, SerialNumber, KindText, Side, Phase, StopTrigger, Operation, Direction, Degree, Thickness, RemovedThickness, File, Note];
+        [TimeText, SerialNumber, KindText, Side, Phase, StopTrigger, Operation, Direction, Degree, Thickness, RemovedThickness, RemovedDegree, File, Note];
 
     public string ToCsvLine() => string.Join(",", ToFields().Select(Quote));
 
@@ -86,8 +88,9 @@ internal sealed record As100201LedgerRow(DateTime Time, As100201LedgerEventKind 
             Degree = fields[8],
             Thickness = fields[9],
             RemovedThickness = fields[10],
-            File = fields[11],
-            Note = fields[12]
+            RemovedDegree = fields[11],
+            File = fields[12],
+            Note = fields[13]
         };
     }
 
@@ -228,6 +231,6 @@ internal sealed class As100201CsvLedger : IAs100201LearningLedger
     {
         if (header.TrimStart('﻿') != As100201LedgerRow.HeaderLine)
             throw new As100201LedgerFormatException(
-                "台帳の列の形が今の作りと違います（シリアル番号・外した厚さの列を足す前の台帳など）。台帳を消すか別の場所へ移してください：" + Location);
+                "台帳の列の形が今の作りと違います（シリアル番号・外した厚さ・外した厚さの差の列を足す前の台帳など）。台帳を消すか別の場所へ移してください：" + Location);
     }
 }

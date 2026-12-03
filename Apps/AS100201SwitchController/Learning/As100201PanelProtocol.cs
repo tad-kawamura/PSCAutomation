@@ -53,7 +53,9 @@ internal sealed class As100201PanelProtocol : IDisposable
     // 版 21(2026-12-03): 最大流量の確認(②)のボタンを PC・CR の位相2 だけにした。PC は測っている間に各側の ±30 mA の流量を読み、
     //   MAXFLOWLIVE:<PC>;<CR> で知らせる。Tab5 は読めた側を「済み」(値と高い・合う・低い、押せない)にし、両方済むまで
     //   「確認した」を押せなくする。「確認した」の結果(MAXFLOW:)は、この測定中に読んだ値。
-    public const int PanelVersion = 21;
+    // 版 22(2026-12-03、人の指摘と選択): 外す(外した)スペーサーにも表示との差のページ。向き → 外す厚さ → 外す差 → 入れる厚さ → 入れる差
+    //   (ACT:SPACER:<側>:<向き>:<入れた厚さ>:<外した厚さ>:<入れた差>:<外した差>。外した差は台帳の新しい列「外した厚さの差」)。
+    public const int PanelVersion = 22;
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null

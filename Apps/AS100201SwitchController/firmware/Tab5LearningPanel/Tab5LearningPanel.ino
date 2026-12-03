@@ -168,14 +168,22 @@
 //     値と高い・合う・低いを出し(合うは緑、高い・低いは黄土色)、押せなくする。流量なしは済みにせず知らせだけ出す
 //   - 「最大流量を確認した」は両方済んでから押せる。新しい測定を始めると(測り直す・一時停止のあとの再開など)両方とも未測定に戻る
 //
+// 版 22(2026-12-03、人の指摘「入れたではスペーサの +3 とかを選べたが外すでは選べなかった」と選択。SPEC_調整操作の記録.md「版 22 の変更」):
+//   - 外す厚さのあとにも表示との差のページ(入れる方と同じ並び。色は外す方の黄土色)。順番は
+//     向き → 外す厚さ → 外す差 → 入れる厚さ → 入れる差(人の選択「それぞれの後すぐ」)。入れる差を押した時点で
+//     ACT:SPACER:<P|R>:<UP|DOWN>:<入れた厚さ>:<外した厚さ>:<入れた差>:<外した差> を送る(差は +2 / -1 / 0 / NA)
+//   - 「戻る」は 1 つ前のページへ(入れる差 → 入れる厚さ → 外す差 → 外す厚さ → 向き)。向きと厚さの警告は入れる厚さを押した時点のまま。
+//     警告の「外す厚さから選び直す」は外す厚さのページへ(外す差も選び直す)
+//   - PC は外した差を台帳の新しい列「外した厚さの差」に書く(入れた差は今までどおり「程度」)
+//
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
-//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:21 を返す(この道が今の道になる)
+//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:22 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
 //   パネル → PC  PHASE:PC1|PC2|PC3|CR1|CR2|CR3 / VALVE / REMEASURE / STOP(版 6。位相3 は版 8。返事 ACK は表示しない)
 //   パネル → PC  PAUSE(版 18。上の帯の一時停止。PC は測っていれば止めて保存し、指令信号も止める。台帳にほかの行は書かない)
-//   パネル → PC  ACT:MAG / ACT:DEMAG:FULL / ACT:DEMAG:TAP:START|DONE|FAIL|CANCEL(版 11。FAIL は版 17)/ ACT:NOZZLE:P|R:START|DONE|CHECK|FAIL|CANCEL(CHECK は版 9、FAIL は版 16)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>:<差>(版 20。版 15〜19 は差なし)/ DONE / UNDO
+//   パネル → PC  ACT:MAG / ACT:DEMAG:FULL / ACT:DEMAG:TAP:START|DONE|FAIL|CANCEL(版 11。FAIL は版 17)/ ACT:NOZZLE:P|R:START|DONE|CHECK|FAIL|CANCEL(CHECK は版 9、FAIL は版 16)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>:<入れた差>:<外した差>(版 22。版 20・21 は外した差なし、版 15〜19 は差なし)/ DONE / UNDO
 //               操作の行には、後ろに :MOVED(測定中に動かした)が付くことがある(版 5。戻る CANCEL には付かない)
 //   パネル → PC  HOME / SELECT / NOZZLE:P / NOZZLE:R / DEMAG:TAP   画面の位置(1 画面目 / 操作を選んでいる途中 / ノズルの画面 /
 //               ちょんちょんの画面(版 11)。返事なし)
@@ -210,7 +218,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:21";  // 版 21。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:22";  // 版 22。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -335,6 +343,11 @@ int spacerIndex = -1;    // 選んだ(入れた)厚さ(SPACER_THICKNESSES の番
 // 版 15: 厚さのページが「外した厚さ」(true)か「入れた厚さ」(false)か。外した厚さの番号(まだなら -1)。
 bool spacerPickRemoved = true;
 int removedIndex = -1;
+// 版 22: 差のページが外す厚さの差(true)か入れる厚さの差(false)か。選んだ外す差(SPACER_DIFFS の番号。測っていないは
+// SPACER_DIFF_NA、まだなら -1)。
+bool spacerDiffRemoved = false;
+const int SPACER_DIFF_NA = 100;
+int removedDiffIndex = -1;
 // 関数(spacerTabOf など)は Path の宣言より後に書く。Arduino が最初の関数の前に関数の宣言を自動で入れるため、
 // ここより前に関数があると、Path を使う関数の宣言が Path より前に入ってコンパイルできない。
 
@@ -481,16 +494,20 @@ String describe(const String& line) {
   if (line.startsWith("ACT:SPACER:")) {
     // ACT:SPACER:<P|R>:<UP|DOWN>:<入れた厚さ>:<外した厚さ>:<差>(版 20)。PC のログと同じく「0.550→0.540・差+2μm」と出す。
     // (版 15〜19 は差の所を外した厚さとして読まず、「・差0.550μm」のように出ていた)
-    char s = line.charAt(11);
-    bool up = line.indexOf(":UP:") > 0;
-    int last = line.lastIndexOf(':');
-    int prev = line.lastIndexOf(':', last - 1);
-    int prev2 = line.lastIndexOf(':', prev - 1);
-    String inserted = line.substring(prev2 + 1, prev);
-    String removed = line.substring(prev + 1, last);
-    String diff = line.substring(last + 1);
-    String diffText = diff == "NA" ? String("差未測定") : String("差") + diff + "μm";
-    return String("スペーサー ") + s + " 側（" + (up ? "上げる" : "下げる") + "・" + removed + "→" + inserted + "・" + diffText + "）";
+    // 版 22: 8 つ目に外した差。「0.550→0.540・差+2μm・外した差-1μm」と出す(PC のログと同じ)。後ろの :MOVED は外して読む。
+    String body = line.endsWith(MOVED_SUFFIX) ? line.substring(0, line.length() - strlen(MOVED_SUFFIX)) : line;
+    char s = body.charAt(11);
+    bool up = body.indexOf(":UP:") > 0;
+    String f[4];   // 入れた厚さ・外した厚さ・入れた差・外した差
+    int start = body.indexOf(':', body.indexOf(':', 11) + 1) + 1;   // 向きの次
+    for (int i = 0; i < 4; ++i) {
+      int end = body.indexOf(':', start);
+      f[i] = end < 0 ? body.substring(start) : body.substring(start, end);
+      start = end < 0 ? body.length() : end + 1;
+    }
+    auto diffText = [](const String& d) { return d == "NA" ? String("差未測定") : String("差") + d + "μm"; };
+    return String("スペーサー ") + s + " 側（" + (up ? "上げる" : "下げる") + "・" + f[1] + "→" + f[0] + "・" + diffText(f[2]) +
+           "・外した" + diffText(f[3]) + "）";
   }
   return line;
 }
@@ -1379,12 +1396,15 @@ void layoutButtons() {
       ++n;
     }
   } else if (screen == SPACER_DIFF) {
-    // 版 20: 版 3〜14 と同じ並び(人の指示)。上段: 表示との差(μm)。下段: 測っていない。どれも押すと記録。
+    // 版 20: 版 3〜14 と同じ並び(人の指示)。上段: 表示との差(μm)。下段: 測っていない。入れる差は押すと記録。
+    // 版 22: 外す差も同じ並び(外す方の色)。押すと入れる厚さのページへ(まだ送らない)。前に選んだ外す差は印を付ける。
     const int gridGap = 12;
     int cw = (leftW - gridGap * (SPACER_DIFF_COUNT - 1)) / SPACER_DIFF_COUNT;
     int h = 170;
+    uint16_t diffColor = spacerDiffRemoved ? C_PICK_OUT : C_OP;
     for (int d = 0; d < SPACER_DIFF_COUNT; ++d)
-      addButton(GAP + (cw + gridGap) * d, contentTop + 40, cw, h, B_DIFF, SPACER_DIFFS[d], C_OP, false, d);
+      addButton(GAP + (cw + gridGap) * d, contentTop + 40, cw, h, B_DIFF, SPACER_DIFFS[d], diffColor,
+                spacerDiffRemoved && removedDiffIndex == d, d);
     int naTop = contentTop + 40 + h + GAP;
     addButton(GAP, naTop, leftW, bottom - naTop, B_NOT_MEASURED, "測っていない", C_BACK);
   } else if (screen == SPACER_WARN) {
@@ -1417,7 +1437,9 @@ bool buttonEnabled(const Button& b) {
   // 版 20: 厚さのボタンは、どちらのページでも次のページへ進むだけ(送らない)。記録は差のページで送る(版 15〜19 は入れた厚さで送った)。
   bool sends = !(b.id == B_NO || b.id == B_UP || b.id == B_DOWN || b.id == B_TAB || b.id == B_THICK || b.id == B_MOVED ||
                  b.id == B_CLOSE || b.id == B_SPC_FLIP || b.id == B_SPC_REPICK_REMOVED || b.id == B_SPC_REPICK_INSERTED ||
-                 (b.id == B_BACK && !aligningScreen()));
+                 (b.id == B_BACK && !aligningScreen()) ||
+                 // 版 22: 外す差のページの差・測っていないは、入れる厚さのページへ進むだけ(送らない)。
+                 (screen == SPACER_DIFF && spacerDiffRemoved && (b.id == B_DIFF || b.id == B_NOT_MEASURED)));
   if (!sends) return true;
   // 取消の「はい」は、PC から今の取消の対象が届いていて、取り消せるものがあるときだけ(版 5)。
   if (b.id == B_YES && (!lastRecordKnown || lastRecordKind == 0 || lastRecordKind == 'X')) return false;
@@ -1803,13 +1825,21 @@ void drawScreen() {
   else if (screen == SPACER_PICK) drawSpacerPickLabel();   // 題名は出さない(2026-11-19、人の決定)。版 15: 札だけ
   else if (screen == SPACER_DIFF) {
     // 版 20: 版 3〜14 と同じ出し方。題名に向きと「外した→入れた」の厚さ。
-    drawTitle(String("スペーサー ") + side + " 側・" + (spacerUp ? "上げる" : "下げる") + "・" +
-              (removedIndex >= 0 ? SPACER_THICKNESSES[removedIndex] : "?") + "→" +
-              (spacerIndex >= 0 ? SPACER_THICKNESSES[spacerIndex] : "?") + moved);
+    // 版 22: 外す差のページは、題名に外す厚さだけを出し、下の案内を外す方の色にする(入れる差のページと見分けるため)。
+    if (spacerDiffRemoved) {
+      drawTitle(String("スペーサー ") + side + " 側・" + (spacerUp ? "上げる" : "下げる") + "・外す " +
+                (removedIndex >= 0 ? SPACER_THICKNESSES[removedIndex] : "?") + moved);
+    } else {
+      drawTitle(String("スペーサー ") + side + " 側・" + (spacerUp ? "上げる" : "下げる") + "・" +
+                (removedIndex >= 0 ? SPACER_THICKNESSES[removedIndex] : "?") + "→" +
+                (spacerIndex >= 0 ? SPACER_THICKNESSES[spacerIndex] : "?") + moved);
+    }
     M5.Display.setFont(&fonts::lgfxJapanGothicP_32);
-    M5.Display.setTextColor(C_SUBTEXT);
+    M5.Display.setTextColor(spacerDiffRemoved ? C_MSG_WARN_TEXT : C_SUBTEXT);
     M5.Display.setTextDatum(middle_left);
-    M5.Display.drawString("入れる厚さの表示との差（μm）を押すと記録します", GAP, HEADER_H + GAP + 30 + 60);
+    M5.Display.drawString(spacerDiffRemoved ? "外すスペーサーの表示との差（μm）を選ぶ。次に、入れる厚さを選びます"
+                                            : "入れる厚さの表示との差（μm）を押すと記録します",
+                          GAP, HEADER_H + GAP + 30 + 60);
   } else if (screen == SPACER_WARN) {
     drawSpacerWarning();
   } else if (screen == UNDO_CONFIRM) {
@@ -1909,10 +1939,23 @@ void drawSpacerWarning() {
 }
 
 // 版 20: ACT:SPACER:<側>:<向き>:<入れた厚さ>:<外した厚さ>:<差>。差を選んだ時点で送る(版 15〜19 は差なしで、入れた厚さで送った)。
+// 版 22: 後ろに外した差(外す差のページで選んだもの)。入れる差を選んだ時点で送る。
 void sendSpacer(const char* diff) {
-  if (spacerIndex < 0 || removedIndex < 0) return;
+  if (spacerIndex < 0 || removedIndex < 0 || removedDiffIndex < 0) return;
+  const char* removedDiff = removedDiffIndex == SPACER_DIFF_NA ? "NA" : SPACER_DIFFS[removedDiffIndex];
   sendOperation(String("ACT:SPACER:") + side + ":" + (spacerUp ? "UP" : "DOWN") + ":" +
-                SPACER_THICKNESSES[spacerIndex] + ":" + SPACER_THICKNESSES[removedIndex] + ":" + diff, HOME);
+                SPACER_THICKNESSES[spacerIndex] + ":" + SPACER_THICKNESSES[removedIndex] + ":" + diff + ":" + removedDiff, HOME);
+}
+
+// 差のページで差を選んだ(版 22)。外す差なら覚えて入れる厚さのページへ、入れる差なら記録する。
+void pickSpacerDiff(int index) {
+  if (spacerDiffRemoved) {
+    removedDiffIndex = index;
+    spacerPickRemoved = false;
+    screen = SPACER_PICK;
+    return;
+  }
+  sendSpacer(index == SPACER_DIFF_NA ? "NA" : SPACER_DIFFS[index]);
 }
 
 // 厚さのページの札(版 15)。タブの段の左の端に「外した」「入れた」。
@@ -1948,7 +1991,7 @@ void drawSpacerPickGuide() {
   M5.Display.setTextColor(C_SUBTEXT);
   if (spacerPickRemoved) {
     drawFittedString("（いま外すもの）", &fonts::lgfxJapanGothicP_28, 1.0f, cx, y + 250, maxW);
-    drawFittedString("次に、入れる厚さ", &fonts::lgfxJapanGothicP_28, 1.0f, cx, y + 325, maxW);
+    drawFittedString("次に、表示との差", &fonts::lgfxJapanGothicP_28, 1.0f, cx, y + 325, maxW);
   } else {
     drawFittedString("（いま入れるもの）", &fonts::lgfxJapanGothicP_28, 1.0f, cx, y + 250, maxW);
     if (removedIndex >= 0) {
@@ -2024,8 +2067,10 @@ void activate(const Button& b) {
       if (screen == TAP) { sendCommand("ACT:DEMAG:TAP:CANCEL", OPS); break; }
       // 厚さ・差のページは 1 つ前のページへ(版 20: 差 → 入れた厚さ → 外した厚さ → 向き)。減磁・スペーサーは操作の画面へ(版 6)。
       // 操作の画面は 1 画面目へ(ノズルの確認が済む前なら①)。
-      if (screen == SPACER_DIFF || screen == SPACER_WARN) { screen = SPACER_PICK; spacerPickRemoved = false; break; }
-      if (screen == SPACER_PICK && !spacerPickRemoved) { spacerPickRemoved = true; break; }
+      // 版 22: 入れる差 → 入れる厚さ → 外す差 → 外す厚さ → 向き。警告の画面は入れる厚さへ。
+      if ((screen == SPACER_DIFF && !spacerDiffRemoved) || screen == SPACER_WARN) { screen = SPACER_PICK; spacerPickRemoved = false; break; }
+      if (screen == SPACER_PICK && !spacerPickRemoved) { screen = SPACER_DIFF; spacerDiffRemoved = true; break; }
+      if (screen == SPACER_DIFF && spacerDiffRemoved) { screen = SPACER_PICK; spacerPickRemoved = true; break; }
       screen = screen == SPACER_PICK ? SPACER
              : (screen == DEMAG || screen == SPACER) ? OPS : HOME;
       break;
@@ -2039,20 +2084,24 @@ void activate(const Button& b) {
       if (spacerIndex >= 0) spacerTab = spacerTabOf(spacerIndex);   // 前回の厚さのタブを開く
       spacerPickRemoved = true;   // 版 15: まず外した厚さ
       removedIndex = -1;
+      removedDiffIndex = -1;      // 版 22
       screen = SPACER_PICK;
       break;
     case B_TAB:   spacerTab = b.value; break;
     case B_THICK:
       // 版 15: 外した厚さを選んだら入れた厚さのページへ(同じタブのまま)。
+      // 版 22: 外す厚さを選んだら外す差のページへ(そのあと入れる厚さのページ)。
+      if (spacerPickRemoved) { removedIndex = b.value; spacerDiffRemoved = true; screen = SPACER_DIFF; break; }
       // 版 20: 入れた厚さを選んだら差のページへ(版 15〜19 はここで記録した)。
-      if (spacerPickRemoved) { removedIndex = b.value; spacerPickRemoved = false; break; }
       spacerIndex = b.value;
+      spacerDiffRemoved = false;
       // 2026-12-03(人の指摘): 向きと厚さが合わなければ、差のページへ進まず警告の画面へ。
       screen = spacerDirectionMatches() ? SPACER_DIFF : SPACER_WARN;
       break;
-    // 警告の画面の直し方(2026-12-03)。どれも送らない。向きを直したら差のページへ(厚さは選んだまま)。
+    // 警告の画面の直し方(2026-12-03)。どれも送らない。向きを直したら入れる差のページへ(厚さ・外す差は選んだまま)。
     case B_SPC_FLIP:
       spacerUp = !spacerUp;
+      spacerDiffRemoved = false;
       screen = spacerDirectionMatches() ? SPACER_DIFF : SPACER_WARN;
       break;
     case B_SPC_REPICK_REMOVED:
@@ -2063,8 +2112,8 @@ void activate(const Button& b) {
       spacerPickRemoved = false;
       screen = SPACER_PICK;
       break;
-    case B_DIFF:  sendSpacer(SPACER_DIFFS[b.value]); break;   // 版 20
-    case B_NOT_MEASURED: sendSpacer("NA"); break;
+    case B_DIFF:  pickSpacerDiff(b.value); break;   // 版 20。版 22: 外す差なら入れる厚さのページへ
+    case B_NOT_MEASURED: pickSpacerDiff(SPACER_DIFF_NA); break;
     case B_YES:   sendCommand("UNDO", HOME); break;
     default: return;
   }
