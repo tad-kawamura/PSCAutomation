@@ -37,6 +37,7 @@ internal sealed partial class MainForm : Form
         _measurementSegments.Clear();
         _measurementSegmentsKnown = true;
         AddMeasurementSegment(0);
+        ResetMaxFlowLive();   // 版 21: ②の PC・CR の済みは、この測定の中だけ(人の選択)
         _measurementState.State = 2;
         _measurementState.ReadAfter = Environment.TickCount64 + 500;
         BeginLiveCapture();

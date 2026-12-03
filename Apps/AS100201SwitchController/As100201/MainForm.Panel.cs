@@ -102,6 +102,9 @@ internal sealed partial class MainForm : Form
         _panel.TrySend(_learning.NozzleCheckLine());
         // 最大流量の確認が済んだか(版 14)。同じ時に送る。
         _panel.TrySend(_learning.MaxFlowCheckLine());
+        // ②で今の測定の間に読んだ PC・CR の最大流量(版 21)。同じ時に送る(読めたときは ReadMaxFlowLive がすぐ送る)。
+        string live = MaxFlowLiveLine();
+        if (_panel.TrySend(live)) _lastMaxFlowLiveLine = live;
         // 手順外の手直しの途中か(版 19)。同じ時に送る。
         _panel.TrySend(_learning.ReworkLine());
     }
@@ -424,20 +427,27 @@ internal sealed partial class MainForm : Form
     // 最大流量の確認の「確認した」(画面②、版 14、2026-12-01 人の要望と決定。SPEC_調整操作の記録.md「版 14 の変更」)。
     // 判定と同じく xdt を用意して PC は +30 mA、CR は −30 mA の流量を読み、高い・合う・低いを出す。台帳に操作「最大流量の確認」の
     // 行を書いて②を済んだにし、Tab5 に MAXFLOWCHECK:1 と結果(MAXFLOW:)を送る。読めなければ記録せず、Tab5 は②のまま。
-    private void HandlePanelMaxFlow(As100201PanelCommand command) =>
-        ReadMeasurementForPanel(command, "最大流量の確認", As100201LearningSession.StopByMaxFlowChecked, _learning?.MaxFlowRefusal(_measurementStarted),
-            "最大流量を読みます", "最大流量を確かめられませんでした", async (learning, path, segments, cancel) =>
+    // 版 21(2026-12-03): 両方の側を測定中に読めている(済み)ときだけ受け付け、その値をそのまま結果と台帳に書く
+    // (Tab5 に出した値と台帳を揃える。xdt は今までどおり止めて保存し、台帳の「ファイル」に書く)。
+    private void HandlePanelMaxFlow(As100201PanelCommand command)
+    {
+        var (pc, cr) = (_maxFlowLivePc, _maxFlowLiveCr);
+        ReadMeasurementForPanel(command, "最大流量の確認", As100201LearningSession.StopByMaxFlowChecked,
+            _learning?.MaxFlowRefusal(_measurementStarted) ?? MaxFlowLiveRefusal(),
+            "最大流量を記録します", "最大流量を確かめられませんでした", (learning, path, segments, cancel) =>
             {
-                var result = await Task.Run(() => As100201Judgement.CheckMaxFlowXdt(path, segments, JudgeSettings, MaxFlowSettings), cancel);
+                var result = new As100201MaxFlowResult(pc!, cr!, MaxFlowSettings, JudgeSettings.RatedCurrent);
                 AppendLog($"最大流量の確認（{As100201LearningSession.LedgerFileText(path)}）：{result.LedgerNote()}");
                 if (learning.RecordMaxFlowCheck(path, result.LedgerNote()) is string nak)
                 {
                     _panel?.TrySend(As100201PanelProtocol.Message('E', "最大流量の確認を記録できませんでした：" + nak[(nak.IndexOf(':') + 1)..]));
-                    return;
+                    return Task.CompletedTask;
                 }
                 SendLastRecord();   // MAXFLOWCHECK:1 を先に(結果の画面を閉じたら操作の画面になるように)
                 _panel?.TrySend(result.PanelLine());
+                return Task.CompletedTask;
             });
+    }
 
     // 判定(版 13)と最大流量の確認(版 14)で読む xdt を用意して use に渡す。測っていれば止めて保存し(WF1973 の出力も止める)、
     // 測っていなければ直前に止めた測定の xdt(版 14、2026-12-01 人の要望「測定停止の波形も判定したい」。それまでは断っていた)。

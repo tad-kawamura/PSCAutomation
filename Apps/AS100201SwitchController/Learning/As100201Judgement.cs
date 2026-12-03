@@ -91,6 +91,12 @@ internal enum As100201FlowLevel { High, Match, Low, None }
 // PC か CR の 1 つ分。Text は値(例「3.66 / 3.70 L/min（平均 3.68）」)か、読めなかった理由。
 internal sealed record As100201MaxFlowItem(As100201FlowLevel Level, string Text)
 {
+    // 読んだ流量の平均(読めなかったときは null)。Tab5 の②のボタンに短く出す(版 21)。
+    public double? Average { get; init; }
+    // Tab5 の②のボタンに出す短い文(版 21)。読めたら平均(例「3.68 L/min」)、読めなければ理由。
+    public string ShortText => Average is double a ? a.ToString("0.00", CultureInfo.InvariantCulture) + " L/min" : Text;
+    // 読めた(高い・合う・低いのどれか)。版 21 の②では、読めた側を「済み」にする。
+    public bool Done => Level != As100201FlowLevel.None;
     public string LevelText => Level switch
     {
         As100201FlowLevel.High => "高い",
@@ -192,15 +198,42 @@ internal static class As100201Judgement
         {
             var (values, reason) = RatedValues(current, flow, ranges.Where(r => r.Pc == pc).Select(r => (r.Dc, r.From, r.To)).ToList(),
                 pc, intervalSeconds, settings);
-            if (reason is not null) return new(As100201FlowLevel.None, reason);
-            double average = values.Average();
-            double min = pc ? maxFlow.PcMatchMin : maxFlow.CrMatchMin, max = pc ? maxFlow.PcMatchMax : maxFlow.CrMatchMax;
-            var level = average > max ? As100201FlowLevel.High : average < min ? As100201FlowLevel.Low : As100201FlowLevel.Match;
-            string text = ValuesText(values) +
-                (values.Count > 1 ? "（平均 " + average.ToString("0.00", CultureInfo.InvariantCulture) + "）" : "");
-            return new(level, text);
+            return FlowItem(values, reason, pc, maxFlow);
         }
         return new As100201MaxFlowResult(Side(true), Side(false), maxFlow, settings.RatedCurrent);
+    }
+
+    // 読んだ流量を「合う」の範囲と比べる(版 14。版 21 の測定中の読み取りでも使う)。
+    private static As100201MaxFlowItem FlowItem(List<double> values, string? reason, bool pc, As100201MaxFlowSettings maxFlow)
+    {
+        if (reason is not null) return new(As100201FlowLevel.None, reason);
+        double average = values.Average();
+        double min = pc ? maxFlow.PcMatchMin : maxFlow.CrMatchMin, max = pc ? maxFlow.PcMatchMax : maxFlow.CrMatchMax;
+        var level = average > max ? As100201FlowLevel.High : average < min ? As100201FlowLevel.Low : As100201FlowLevel.Match;
+        string text = ValuesText(values) +
+            (values.Count > 1 ? "（平均 " + average.ToString("0.00", CultureInfo.InvariantCulture) + "）" : "");
+        return new(level, text) { Average = average };
+    }
+
+    // 最大流量の確認の測定中の読み取り(版 21、2026-12-03 人の案と回答。SPEC_調整操作の記録.md「版 21 の変更」)。
+    // その側の最後の区間(早送りの途中・DC は除く)で、±30 mA に入って出た組のうち最後のものがそろったら、その 2 つの流量で
+    // 高い・合う・低いを出す。出てから MergePoints 点たつまでは、雑音で出入りしただけかもしれないので待つ。
+    // まだそろっていなければ null。流量なしなら Level が None(済みにしない。次の周期でまた読む)。
+    // 読み方(±30 mA を通る所の流量、段差は読まない、測り始めの SkipSeconds は読まない)は「確認した」(版 14)と同じ。
+    public static As100201MaxFlowItem? ReadMaxFlowLive(IReadOnlyList<double> current, IReadOnlyList<double> flow, double intervalSeconds,
+        IReadOnlyList<As100201JudgeSegment> segments, bool pc, As100201JudgeSettings settings, As100201MaxFlowSettings maxFlow)
+    {
+        var ranges = BuildRanges(current, flow, intervalSeconds, segments, settings).Where(r => r.Pc == pc && !r.Dc).ToList();
+        if (ranges.Count == 0) return null;
+        var (_, _, from, to) = ranges[^1];
+        var events = Crossings(current, flow, from, to, pc, settings);
+        for (int k = events.Count - 2; k >= 0; k--)
+        {
+            if (events[k].Kind != 1 || events[k + 1].Kind != -1 || events[k + 1].Index + settings.MergePoints > to) continue;
+            var values = new List<double> { events[k].Flow, events[k + 1].Flow };
+            return FlowItem(values, values.All(v => v < settings.NoFlowLimit) ? NoFlow : null, pc, maxFlow);
+        }
+        return null;
     }
 
     private static string ValuesText(List<double> values) =>
@@ -241,8 +274,6 @@ internal static class As100201Judgement
         List<(bool Dc, int From, int To)> ranges, bool pc, double interval, As100201JudgeSettings s)
     {
         if (ranges.Count == 0) return ([], NotMeasured);
-        double sign = pc ? 1 : -1;
-        double target = sign * s.RatedCurrent;
         var values = new List<double>();
         foreach (var (dc, from, to) in ranges)
         {
@@ -252,31 +283,41 @@ internal static class As100201Judgement
                 if (to - settle >= 10) values.Add(Enumerable.Range(settle, to - settle).Average(i => flow[i]));
                 continue;
             }
-            // 出入りの印(入る = +1、出る = -1)と、そのときの流量。段差のある所は読まない。
-            var events = new List<(int Index, int Kind, double Flow)>();
-            for (int i = from + 1; i < to; i++)
-            {
-                bool before = sign * current[i - 1] >= s.RatedCurrent, now = sign * current[i] >= s.RatedCurrent;
-                if (before == now) continue;
-                if (Math.Abs(current[i] - current[i - 1]) > s.MaxStep) continue;
-                double r = (target - current[i - 1]) / (current[i] - current[i - 1]);
-                events.Add((i, now ? 1 : -1, flow[i - 1] + r * (flow[i] - flow[i - 1])));
-            }
-            // 出てすぐ入り直したものは、雑音で出入りしただけ。両方とも捨てる。
-            for (int k = events.Count - 2; k >= 0; k--)
-            {
-                if (k + 1 < events.Count && events[k].Kind == -1 && events[k + 1].Kind == 1 &&
-                    events[k + 1].Index - events[k].Index < s.MergePoints)
-                {
-                    events.RemoveAt(k + 1);
-                    events.RemoveAt(k);
-                }
-            }
-            values.AddRange(events.Select(e => e.Flow));
+            values.AddRange(Crossings(current, flow, from, to, pc, s).Select(e => e.Flow));
         }
         if (values.Count == 0) return (values, NotReached);
         if (values.All(v => v < s.NoFlowLimit)) return (values, NoFlow);
         return (values, null);
+    }
+
+    // 区間 [from, to) で ±30 mA を出入りする所(入る = +1、出る = -1)と、そのときの流量
+    // (版 14 の RatedValues の中にあったものを、版 21 の測定中の読み取りでも使うため分けた。読み方は変えていない)。
+    private static List<(int Index, int Kind, double Flow)> Crossings(IReadOnlyList<double> current, IReadOnlyList<double> flow,
+        int from, int to, bool pc, As100201JudgeSettings s)
+    {
+        double sign = pc ? 1 : -1;
+        double target = sign * s.RatedCurrent;
+        // 出入りの印と、そのときの流量。段差のある所は読まない。
+        var events = new List<(int Index, int Kind, double Flow)>();
+        for (int i = from + 1; i < to; i++)
+        {
+            bool before = sign * current[i - 1] >= s.RatedCurrent, now = sign * current[i] >= s.RatedCurrent;
+            if (before == now) continue;
+            if (Math.Abs(current[i] - current[i - 1]) > s.MaxStep) continue;
+            double r = (target - current[i - 1]) / (current[i] - current[i - 1]);
+            events.Add((i, now ? 1 : -1, flow[i - 1] + r * (flow[i] - flow[i - 1])));
+        }
+        // 出てすぐ入り直したものは、雑音で出入りしただけ。両方とも捨てる。
+        for (int k = events.Count - 2; k >= 0; k--)
+        {
+            if (k + 1 < events.Count && events[k].Kind == -1 && events[k + 1].Kind == 1 &&
+                events[k + 1].Index - events[k].Index < s.MergePoints)
+            {
+                events.RemoveAt(k + 1);
+                events.RemoveAt(k);
+            }
+        }
+        return events;
     }
 
     // 立ち上がり: PC は電流が上がっていく所、CR は下がっていく所で、流量がしきい値を超えた点の 6 点前の電流(符号はそのまま)。

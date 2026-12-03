@@ -161,8 +161,15 @@
 //     幅に収まるまで小さくする(drawButton)。厚さのページの札・案内・警告の画面の「外した・入れた」を「外す・入れる」に
 //     (Tab5 の画面だけ。台帳の列名「外した厚さ」と PC のログはそのまま。人の選択)
 //
+// 版 21(2026-12-03、人の案と回答。SPEC_調整操作の記録.md「版 21 の変更」): 最大流量の確認(②)を見やすく
+//   - 人の気づき「最大流量の確認では PC も CR も位相2 しかほとんど使わない」。②のボタンは PC の位相2 と CR の位相2 の 2 つだけ
+//     (位相1・3・DC±5V はなくした)。押し方・測り方(線を消さずに PC → CR、早送り)は今までどおり
+//   - PC が測っている間に各側の ±30 mA の流量を読み、MAXFLOWLIVE:<PC>;<CR> で知らせる。読めた側のボタンは「済み」にして
+//     値と高い・合う・低いを出し(合うは緑、高い・低いは黄土色)、押せなくする。流量なしは済みにせず知らせだけ出す
+//   - 「最大流量を確認した」は両方済んでから押せる。新しい測定を始めると(測り直す・一時停止のあとの再開など)両方とも未測定に戻る
+//
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
-//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:20 を返す(この道が今の道になる)
+//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:21 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
@@ -182,6 +189,8 @@
 //   PC → パネル  GOTO:NOZZLE:P|R / GOTO:DEMAG:TAP(「合わせた」を取り消したとき、ノズル・ちょんちょんの画面へ戻す。後者は版 11)/ MSG:<E|W|I>:<文>(後から分かった知らせ)
 //   PC → パネル  NOZZLECHECK:<0|1>:<0|1>  今の番号のノズル P 側・R 側を確かめたか(版 10)。LAST: と同じ時に届く(1 秒ごと)
 //   PC → パネル  MAXFLOWCHECK:<0|1>  最大流量の確認が済んだか(版 14)。NOZZLECHECK: と同じ時に届く
+//   PC → パネル  MAXFLOWLIVE:<PC>;<CR>  ②で今の測定の間に読んだ最大流量(版 21)。項目は「-」(まだ)か <H|M|L|N>|<短い文>。
+//               読めたときと、NOZZLECHECK: と同じ時に届く
 //   PC → パネル  REWORK:<0|1>  手順外の手直しの途中か(版 19)。NOZZLECHECK: と同じ時に届く
 //   パネル → PC  ACT:REWORK:START|DONE(版 19。手順外の手直しを始める・終えた)
 //   PC → パネル  JUDGE:<…>(版 13)/ MAXFLOW:<…>(版 14)  判定・最大流量の確認の結果
@@ -201,7 +210,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:20";  // 版 20。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:21";  // 版 21。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -396,6 +405,12 @@ bool reworking = false;
 char flowLevels[2] = {'N', 'N'};
 String flowTexts[2];
 String flowRange;
+// 版 21: ②で今の測定の間に PC が読んだ最大流量(MAXFLOWLIVE:)。0 PC・1 CR。印は '-' まだ / 'H' 'M' 'L'(済み)/ 'N' 読めなかった。
+char flowLiveLevels[2] = {'-', '-'};
+String flowLiveTexts[2];
+char flowLiveLabels[2][96];   // 済みのボタンの名前(例 "PC 済み・合う\n3.68 L/min")
+// ②のボタン(版 21): PC の位相2 と CR の位相2(PHASE_CODES の番号)。
+const int FLOW_PHASES[2] = {1, 4};
 
 enum MessageKind : uint8_t { MSG_INFO, MSG_OK, MSG_WARN, MSG_ERROR };
 MessageKind messageKind = MSG_INFO;
@@ -768,7 +783,7 @@ void handleLine(Path from, const String& line) {
     // 版 14: 済んだら次は最大流量の確認(②)。
     if (!wasDone && nozzleChecksDone() && panelMode == 'L')
       setMessage(MSG_OK, "ノズルの確認が済みました", maxFlowChecked ? "「バルブを動かす」から着磁・減磁・スペーサーに進めます"
-                                                                     : "次に、最大流量を確かめてください（PC → CR を続けて測る）");
+                                                                     : "次に、最大流量を確かめてください（PC・CR の位相2 を続けて測る）");
     // 版 11: 減磁したとき(2026-12-01 から着磁・スペーサーも。番号を決め直したときも)は PC が確認を最初からにする。1 画面目は確認の画面になる。
     // 完了のあと(番号が無い。LAST:X:)は番号の案内が先に出るので、ここでは知らせない。
     // 版 17: 操作の画面にいるとき(ちょんちょんの「合わせられない」のあと、次の操作を選んでいる)は、
@@ -793,6 +808,40 @@ void handleLine(Path from, const String& line) {
     if (now == reworking) return;
     reworking = now;
     dirty = true;
+    return;
+  }
+  if (line.startsWith("MAXFLOWLIVE:")) {
+    // ②で今の測定の間に読んだ最大流量(版 21)。MAXFLOWLIVE:<PC>;<CR>。項目は「-」か <H|M|L|N>|<短い文>。形が違えば無視する。
+    String rest = line.substring(12);
+    int semi = rest.indexOf(';');
+    if (semi < 0) return;
+    String items[2] = {rest.substring(0, semi), rest.substring(semi + 1)};
+    for (int i = 0; i < 2; ++i) {
+      const String& item = items[i];
+      bool none = item == "-";
+      bool ok = none || (item.length() >= 2 && item.charAt(1) == '|' &&
+                         (item[0] == 'H' || item[0] == 'M' || item[0] == 'L' || item[0] == 'N'));
+      if (!ok) return;
+    }
+    bool changed = false;
+    for (int i = 0; i < 2; ++i) {
+      char level = items[i] == "-" ? '-' : items[i][0];
+      String text = level == '-' ? String("") : items[i].substring(2);
+      if (level == flowLiveLevels[i] && text == flowLiveTexts[i]) continue;
+      flowLiveLevels[i] = level;
+      flowLiveTexts[i] = text;
+      changed = true;
+      if (!maxFlowGateShown()) continue;
+      const char* name = i == 0 ? "PC" : "CR";
+      if (level == 'N')
+        setMessage(MSG_WARN, String(name) + " の最大流量を読めません：" + text, "流路を確かめてください。次の周期（約 50 秒後）にまた読みます");
+      else if (level != '-')
+        setMessage(MSG_OK, String(name) + " の最大流量：" + text + "（" + (level == 'H' ? "高い" : level == 'M' ? "合う" : "低い") + "）",
+                   flowLiveLevels[0] != '-' && flowLiveLevels[0] != 'N' && flowLiveLevels[1] != '-' && flowLiveLevels[1] != 'N'
+                       ? "両方そろいました。「最大流量を確認した」を押してください"
+                       : String("続けて ") + (i == 0 ? "CR" : "PC") + " の位相2 を測ってください");
+    }
+    if (changed) dirty = true;
     return;
   }
   if (line.startsWith("MAXFLOW:")) {
@@ -891,7 +940,7 @@ void handleLine(Path from, const String& line) {
     }
     if (target == "ACT:MAXFLOW:DONE") {
       // 版 14: 受け付けられた。結果(MAXFLOW:)が届くまで数秒かかる。
-      setMessage(MSG_INFO, "最大流量を読んでいます…", "測定を止めて保存し、±30mA の流量を読んでいます");
+      setMessage(MSG_INFO, "最大流量を記録しています…", "測定を止めて保存し、測っている間に読んだ値を台帳に書いています");   // 版 21
       return;
     }
     // 版 19: 手順外の手直し。PC の REWORK: を待たずに切り替える(続いて届く NOZZLECHECK:0:0 で「ノズルの確認からです」を
@@ -1084,6 +1133,19 @@ bool maxFlowGateShown() {
   return panelMode == 'L' && screen == HOME && nozzleChecksDone() && !maxFlowChecked && !serialMissingShown() && !reworking;
 }
 
+// 版 21: ②で、その側(0 PC・1 CR)の最大流量を読めたか(済み)。
+bool flowLiveDone(int i) {
+  return flowLiveLevels[i] == 'H' || flowLiveLevels[i] == 'M' || flowLiveLevels[i] == 'L';
+}
+
+// 版 21: ②の済みのボタンか(押せず、値と高い・合う・低いの色で出す)。済みでなければ -1、済みなら側の番号。
+int flowLiveDoneSide(const Button& b) {
+  if (b.id != B_PHASE || !maxFlowGateShown()) return -1;
+  for (int i = 0; i < 2; ++i)
+    if (b.value == FLOW_PHASES[i] && flowLiveDone(i)) return i;
+  return -1;
+}
+
 // 版 19: 手順外の手直しの途中の 1 画面目(上に帯、「バルブを動かす」の所に「手直しを終えた」、完了は押せない)。
 bool reworkHomeShown() {
   return panelMode == 'L' && screen == HOME && reworking && !serialMissingShown();
@@ -1117,7 +1179,7 @@ void addPhaseButtons(int x, int y, int w, int h, int columns = PHASE_PER_SIDE) {
 }
 
 // 発振器 6 つを 4 列の幅で並べ、右の列に DC のボタン(上の PC の段に DC+5V、下の CR の段に DC-5V)を置く。
-// 版 12 のちょんちょんの画面の並び。版 14 で最大流量の確認(②)でも使う。
+// 版 12 のちょんちょんの画面の並び。版 14〜20 は最大流量の確認(②)でも使った(版 21 で②は位相2 の 2 つだけ)。
 void addPhaseAndDcButtons(int y, int leftW, int ch) {
   const int columns = PHASE_PER_SIDE + 1;
   addPhaseButtons(GAP, y, leftW, ch, columns);
@@ -1164,15 +1226,30 @@ void layoutButtons() {
     return;
   }
   if (maxFlowGateShown()) {
-    // 最大流量の確認の画面(版 14): ちょんちょんの画面と同じ並び。PC → CR を線を消さずに測り、「確認した」で PC が読む。
-    // 右の列は上に流れの表示、下に取消(①と同じ)。
+    // 最大流量の確認の画面(版 14)。PC → CR を線を消さずに測り、「確認した」で記録する。右の列は上に流れの表示、下に取消(①と同じ)。
+    // 版 21(人の案): 上の大きな段に PC の位相2・CR の位相2 の 2 つだけ(版 14〜20 は位相1〜3 と DC±5V)。読めた側は「済み」で
+    // 値を出して押せなくする。下の段は「確認した」(両方済んでから)と「測り直す」。
     const int contentTop = top + GATE_TITLE_H;
     int ch = (bottom - contentTop - GAP * 2) / 3;
-    int y2 = contentTop + (ch + GAP) * 2;
-    addPhaseAndDcButtons(contentTop, leftW, ch);
-    int cw = (leftW - GAP * (PHASE_PER_SIDE - 1)) / PHASE_PER_SIDE;
-    addButton(GAP, y2, cw * 2 + GAP, ch, B_FLOW_DONE, "最大流量を\n確認した", C_DONE);
-    addButton(GAP + (cw + GAP) * 2, y2, leftW - (cw + GAP) * 2, ch, B_REMEASURE, "測り直す", C_BACK);
+    int bigH = ch * 2 + GAP;
+    int y2 = contentTop + bigH + GAP;
+    int cw = (leftW - GAP) / 2;
+    for (int i = 0; i < 2; ++i) {
+      int p = FLOW_PHASES[i];
+      const char* name = i == 0 ? "PC" : "CR";
+      if (flowLiveDone(i)) {
+        char level = flowLiveLevels[i];
+        snprintf(flowLiveLabels[i], sizeof(flowLiveLabels[i]), "%s 済み・%s\n%s", name,
+                 level == 'H' ? "高い" : level == 'M' ? "合う" : "低い", flowLiveTexts[i].c_str());
+      } else {
+        // まだのときは「PC 位相2」と電流(例 +24.5mA↑。phaseLabels の 2 行目)。
+        const char* nl = strchr(phaseLabels[p], '\n');
+        snprintf(flowLiveLabels[i], sizeof(flowLiveLabels[i]), "%s 位相2\n%s", name, nl ? nl + 1 : "");
+      }
+      addButton(GAP + (cw + GAP) * i, contentTop, cw, bigH, B_PHASE, flowLiveLabels[i], i == 0 ? C_PC : C_CR, false, p);
+    }
+    addButton(GAP, y2, cw, ch, B_FLOW_DONE, "最大流量を\n確認した", C_DONE);
+    addButton(GAP + cw + GAP, y2, leftW - cw - GAP, ch, B_REMEASURE, "測り直す", C_BACK);
     addButton(rightX, top + GATE_STEPS_H + GAP, rightW, bottom - top - GATE_STEPS_H - GAP, B_UNDO, "取消", C_UNDO);
     return;
   }
@@ -1351,6 +1428,9 @@ bool buttonEnabled(const Button& b) {
   // 判定(版 13)・最大流量の「確認した」(版 14)は、測っている間か、直前の記録が止めた測定のときだけ
   // (前の測定を、そのあとの操作のあとに読まないため。版 13 は測っている間だけだった)。
   if ((b.id == B_JUDGE || b.id == B_FLOW_DONE) && !measurementReadable()) return false;
+  // 版 21: ②の「確認した」は PC・CR の両方が済んでから(PC も断る)。済みの側のボタンは押せない(済みの色で出す。drawButton)。
+  if (b.id == B_FLOW_DONE && !(flowLiveDone(0) && flowLiveDone(1))) return false;
+  if (flowLiveDoneSide(b) >= 0) return false;
   // 版 19: 手順外の手直しの途中は完了を押せない(PC も断る。「手直しを終えた」が先)。
   if (b.id == B_DONE && reworking) return false;
   return currentPath != PATH_NONE && pathAlive(currentPath) && pendingLine.length() == 0 && !pcBusy;
@@ -1376,6 +1456,12 @@ void drawButton(const Button& b) {
   bool pressed = (&b - buttons) == pressedIndex;   // b は buttons の要素
   uint16_t bg = !enabled ? C_DISABLED : pressed ? C_PRESSED : b.selected ? C_SELECTED : b.color;
   uint16_t fg = !enabled ? C_DISABLED_TEXT : (pressed || b.selected) ? TFT_BLACK : C_TEXT;
+  // 版 21: ②の済みの側は押せないが、値が読めるよう灰色にせず、合うは緑・高い・低いは黄土色で出す(結果の画面と同じ色)。
+  int doneSide = flowLiveDoneSide(b);
+  if (doneSide >= 0) {
+    bg = flowLiveLevels[doneSide] == 'M' ? C_MSG_OK : C_MSG_WARN;
+    fg = C_TEXT;
+  }
   M5.Display.fillRoundRect(b.x, b.y, b.w, b.h, 18, bg);
   if (b.selected) M5.Display.drawRoundRect(b.x, b.y, b.w, b.h, 18, TFT_WHITE);
   M5.Display.setFont(&fonts::lgfxJapanGothicP_40);
@@ -1384,10 +1470,22 @@ void drawButton(const Button& b) {
   // 発振器のボタンは電流の文字(例 "+25.5mA↑")が長いので、ボタンの幅に収まるまで小さくする(版 7)。
   // 4 つとも同じ大きさにする(短い "0.0mA↑" だけ大きく見えたため。2026-11-27 人の指摘)。いちばん長い名前で決める。
   // 版 12: ちょんちょんの画面の DC のボタンも同じ決め方(DC の名前も含めて、いちばん長い名前で 8 つとも同じ大きさ)。
-  if (b.id == B_PHASE || b.id == B_DC) {
+  if (b.id == B_PHASE && maxFlowGateShown()) {
+    // 版 21: ②の 2 つの大きなボタンは、それぞれの名前(済みなら値)が幅と高さに収まる大きさにする(大きくて 1.25 倍)。
+    M5.Display.setTextSize(1.0f);
+    const char* nl = strchr(b.label, '\n');
+    int w = nl ? max(M5.Display.textWidth(String(b.label).substring(0, nl - b.label)), M5.Display.textWidth(nl + 1))
+               : M5.Display.textWidth(b.label);
+    textSize = 1.25f;
+    int room = b.w - 40;
+    if (w > 0 && w * textSize > room) textSize = (float)room / w;
+    int lines = M5.Display.fontHeight() * 2 + 8;
+    int roomH = b.h - 80;
+    if (lines > 0 && lines * textSize > roomH) textSize = (float)roomH / lines;
+  } else if (b.id == B_PHASE || b.id == B_DC) {
     M5.Display.setTextSize(1.0f);
     int widest = 0;
-    int labelCount = (screen == TAP || maxFlowGateShown()) ? PHASE_COUNT + 2 : PHASE_COUNT;   // 版 14: ②も DC がある
+    int labelCount = screen == TAP ? PHASE_COUNT + 2 : PHASE_COUNT;   // 版 12: ちょんちょんの画面は DC もある(版 21 で②は上で別に決める)
     for (int i = 0; i < labelCount; ++i) {
       const char* label = i < PHASE_COUNT ? phaseLabels[i] : DC_LABELS[i - PHASE_COUNT];
       const char* nl = strchr(label, '\n');
@@ -1690,8 +1788,9 @@ void drawScreen() {
                   "番号を決めたときと、着磁・減磁・スペーサーのあとは、ここから始めます");
     drawGateSteps(1);
   } else if (maxFlowGateShown()) {   // 版 14
+    // 版 21: 2 行目は押し方(位相2 で測ると値が出て済みになる)。
     drawGateTitle("ノズルの確認が済みました。次は最大流量を見ます",
-                  "着磁・減磁・スペーサーのどれをするか決めるため、PC → CR を続けて測ります");
+                  "PC・CR の位相2 で測ると、±30mA を通ったところで値が出て「済み」になります");
     drawGateSteps(2);
   }
   else if (screen == FLOW_RESULT) drawFlowResult();   // 版 14

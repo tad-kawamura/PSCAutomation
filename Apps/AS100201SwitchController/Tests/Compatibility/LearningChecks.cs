@@ -226,7 +226,8 @@ internal static class LearningChecks
         // 版 18(2026-12-02、上の帯の一時停止 PAUSE)。版 17 までのスケッチは書き込み直しを求める。
         // 版 19(2026-12-02、手順外の手直し ACT:REWORK と REWORK:)。版 18 までのスケッチは書き込み直しを求める。
         // 版 20(2026-12-03、スペーサーの表示との差を戻した。ACT:SPACER が 7 つに)。版 19 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:20") is null, "panel version 20 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:21") is null, "panel version 21 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:20")?.Contains("版 20") == true, "panel version 20 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:19")?.Contains("版 19") == true, "panel version 19 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:18")?.Contains("版 18") == true, "panel version 18 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:17")?.Contains("版 17") == true, "panel version 17 accepted");
@@ -489,7 +490,7 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE", out var c) && c.Kind == As100201PanelCommandKind.MaxFlowCheck &&
             c.Operation == As100201Operation.MaxFlow && c.DisplayName == "最大流量を確認した" &&
             !As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE:MOVED", out _) && !As100201PanelCommand.TryParse("ACT:MAXFLOW:START", out _), "MAXFLOW line");
-        Check(As100201PanelProtocol.PanelVersion == 20 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 20");
+        Check(As100201PanelProtocol.PanelVersion == 21 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 21");
 
         // 高い・合う・低い: 判定と同じ模擬の波形(PC +30 mA で 3.90、CR -30 mA で 5.13〜5.14 L/min)。
         var current = new List<double>();
@@ -580,6 +581,54 @@ internal static class LearningChecks
         Pass("max flow check (v14): ACT:MAXFLOW:DONE, MAXFLOWCHECK:, high / match / low by the average at +-30 mA (provisional ranges), panel line and ledger note; " +
             "row (operation 最大流量の確認 with file), undo, reset with demag / mag / spacer and restore on undo, kept after nozzle, reset on serial / done; " +
             "judge and max flow read the stopped measurement while it is the last record (not while saving, not after an operation)");
+        MaxFlowLiveChecks();
+    }
+
+    // 版 21(2026-12-03): ②で測っている間に、その側の ±30 mA の流量を読む。入って出た組がそろい、出てから MergePoints 点たつまでは null。
+    private static void MaxFlowLiveChecks()
+    {
+        var judge = new As100201JudgeSettings();
+        var maxFlow = new As100201MaxFlowSettings();
+        var current = new List<double>();
+        var flow = new List<double>();
+        void Hold(double x, int n, Func<double, double> q) { for (int i = 0; i < n; i++) { current.Add(x); flow.Add(q(x)); } }
+        void Ramp(double from, double to, Func<double, double> q)
+        {
+            int n = (int)Math.Round(Math.Abs(to - from) / 0.024);
+            for (int i = 0; i <= n; i++) { double x = from + (to - from) * i / n; current.Add(x); flow.Add(q(x)); }
+        }
+        static double PcFlow(double x) => x > 4 ? (x - 4) * 0.15 : 0.05;
+        // PC の位相2(+24.5 mA↑)から: 測り始めの 1 秒は読まないので 150 点そのまま、そこから山(30.6)を越えて下る。
+        Hold(24.5, 150, PcFlow);
+        Ramp(24.5, 30.6, PcFlow);
+        int outAt = current.Count + (int)Math.Round(0.6 / 0.024);   // 下りで 30 mA を出るあたり
+        Ramp(30.6, 25, PcFlow);
+        As100201JudgeSegment[] pcOnly = [new(true, false, 0)];
+        As100201MaxFlowItem? Read(int count, IReadOnlyList<As100201JudgeSegment> segments, bool pc) =>
+            As100201Judgement.ReadMaxFlowLive(current.Take(count).ToList(), flow.Take(count).ToList(), 0.01, segments, pc, judge, maxFlow);
+        Check(Read(outAt - 5, pcOnly, true) is null, "live: not yet out of +30 mA");
+        Check(Read(outAt + 5, pcOnly, true) is null, "live: waits MergePoints after leaving");
+        var pc = Read(current.Count, pcOnly, true);
+        Check(pc is { Done: true, Level: As100201FlowLevel.Match, ShortText: "3.90 L/min" } && pc.Text == "3.90 / 3.90 L/min（平均 3.90）",
+            "live: pc read after in and out: " + pc);
+        Check(Read(current.Count, pcOnly, false) is null, "live: cr not measured");
+        // 早送りの途中(Skip)の区間では読まない。PC の区間が早送りのあと(着いた点)からなら、そこで読む。
+        Check(Read(current.Count, [new(true, false, 0, Skip: true)], true) is null, "live: skip segment not read");
+        // CR: 流路が反対のまま(流量なし)は None(済みにしない)。
+        int crStart = current.Count;
+        Hold(-24, 50, _ => 0.05);
+        Ramp(-24, -30.6, _ => 0.05);
+        Ramp(-30.6, -25, _ => 0.05);
+        As100201JudgeSegment[] both = [new(true, false, 0), new(false, false, crStart)];
+        var cr = Read(current.Count, both, false);
+        Check(cr is { Done: false, Text: As100201Judgement.NoFlow } && cr.ShortText == As100201Judgement.NoFlow, "live: cr no flow: " + cr);
+        Check(Read(current.Count, both, true) == pc, "live: pc kept after cr pressed");
+        Check(As100201PanelProtocol.MaxFlowLive(null, null) == "MAXFLOWLIVE:-;-" &&
+            As100201PanelProtocol.MaxFlowLive(pc, cr) == "MAXFLOWLIVE:M|3.90 L/min;N|" + As100201Judgement.NoFlow, "live: panel line " + As100201PanelProtocol.MaxFlowLive(pc, cr));
+        var result = new As100201MaxFlowResult(pc!, pc! with { }, maxFlow, judge.RatedCurrent);
+        Check(result.LedgerNote().StartsWith("確認した、PC 3.90 / 3.90 L/min（平均 3.90） 合う", StringComparison.Ordinal), "live: ledger note " + result.LedgerNote());
+        Pass("max flow live (v21): read the last in/out pair at +-30 mA in the side's last segment while measuring, wait MergePoints, skip fast-forward, " +
+            "no flow is not done, MAXFLOWLIVE line, ledger note from the live values");
     }
 
     private sealed class FakeLedger : IAs100201LearningLedger
@@ -1176,7 +1225,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:20";
+        public string HelloReply = "AS100201_PANEL_READY:21";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -1253,7 +1302,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:20";
+        link.HelloReply = "AS100201_PANEL_READY:21";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }

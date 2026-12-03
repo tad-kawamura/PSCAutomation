@@ -50,7 +50,10 @@ internal sealed class As100201PanelProtocol : IDisposable
     //   手直し中の測定の行の備考に「手直し中」、完了・バルブを動かす・ほかの操作は断る。終えたらノズルの確認(①②)から。
     // 版 20(2026-12-03): スペーサーの表示との差(μm)を戻した。外した厚さ → 入れた厚さ → 差
     //   (ACT:SPACER:<側>:<向き>:<入れた厚さ>:<外した厚さ>:<差>。差は版 14 までと同じく台帳の「程度」の列)。
-    public const int PanelVersion = 20;
+    // 版 21(2026-12-03): 最大流量の確認(②)のボタンを PC・CR の位相2 だけにした。PC は測っている間に各側の ±30 mA の流量を読み、
+    //   MAXFLOWLIVE:<PC>;<CR> で知らせる。Tab5 は読めた側を「済み」(値と高い・合う・低い、押せない)にし、両方済むまで
+    //   「確認した」を押せなくする。「確認した」の結果(MAXFLOW:)は、この測定中に読んだ値。
+    public const int PanelVersion = 21;
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null
@@ -117,6 +120,16 @@ internal sealed class As100201PanelProtocol : IDisposable
     // 着磁・減磁・スペーサー・番号を決めたとき・完了で 0 に戻る(ノズルの確認と同じ)。
     public const string MaxFlowCheckPrefix = "MAXFLOWCHECK:";
     public static string MaxFlowCheck(bool done) => MaxFlowCheckPrefix + (done ? 1 : 0);
+
+    // ②で今の測定の間に読んだ PC・CR の最大流量(版 21、2026-12-03 人の案と回答)。MAXFLOWLIVE:<PC>;<CR>。返事は求めない。
+    // 項目は「-」(まだ読めていない)か <H|M|L|N>|<短い文>(H 高い・M 合う・L 低い は済み、N は読めなかった理由。例「M|3.68 L/min」
+    // 「N|流量なし（流路の切り替え?）」)。新しい測定を始めると両方「-」に戻る。読めたとき・NOZZLECHECK: と同じ時(1 秒ごと)に届く。
+    public const string MaxFlowLivePrefix = "MAXFLOWLIVE:";
+    public static string MaxFlowLive(As100201MaxFlowItem? pc, As100201MaxFlowItem? cr) =>
+        MaxFlowLivePrefix + LiveItem(pc) + ";" + LiveItem(cr);
+
+    private static string LiveItem(As100201MaxFlowItem? item) =>
+        item is null ? "-" : item.LevelCode + "|" + As100201JudgeResult.Clean(item.ShortText);
 
     // 手順外の手直しの途中か(版 19、2026-12-02 人の相談と選択)。REWORK:<0|1>。NOZZLECHECK: と同じ時に届く。返事は求めない。
     // Tab5 は 1 のあいだ 1 画面目に「手直し中（手順外）」を出し、「バルブを動かす」の所を「手直しを終えた」にし、完了を押せなくする。

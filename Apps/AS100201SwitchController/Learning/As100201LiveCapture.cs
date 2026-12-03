@@ -39,6 +39,18 @@ internal sealed class As100201LiveCapture
     public int TickCount { get; private set; }
     public long PointCount => _readPos;
     public int RowCount => _rows.Count;
+    // 雛形の周期(秒。Begin の前は 0)。
+    public double IntervalSeconds => _template?.IntervalSeconds ?? 0;
+
+    // 測定開始から取り込んだ換算後の値(版 21、2026-12-03。最大流量の確認で、±30 mA を通る所の流量を測定中に読む)。
+    // number は xdt の CH 番号。そのチャンネルが雛形に無い・Begin の前なら null。移動平均はかけない(取り込みの決まり)。
+    public IReadOnlyList<double>? ChannelValues(int number)
+    {
+        if (_template is null) return null;
+        for (int c = 0; c < _template.Channels.Count && c < _values.Length; c++)
+            if (_template.Channels[c].Number == number) return _values[c];
+        return null;
+    }
 
     // F8 (Begin) からの秒。取り込み中でなければ null(押した行の備考に使う、2026-11-12)。
     public double? SecondsSinceBegin(long nowTimestamp) =>
