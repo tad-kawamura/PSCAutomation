@@ -19,6 +19,11 @@ internal sealed partial class MainForm : Form
     private As100201LearningSession? _learning;
     // 台帳のファイル(写しを取るため。2026-12-03)。
     private As100201CsvLedger? _ledgerFile;
+    // 訂正.csv(記録の訂正の画面。2026-12-03 人の選択)。
+    private As100201CorrectionFile? _correctionFile;
+    private readonly Button _correctionButton = new();
+    // 記録の訂正の窓を出している。
+    private bool _correctionDialogOpen;
     private string? _lastPanelStatus;
     private (As100201Switch Press, int Phase)? _lastWaveform;
     // 最後に WF1973 で出した発振器のボタン(版 24)。出力を止めても(再調整・一時停止)覚えておき、再調整の画面の「測り直す」で同じ位相を出す。
@@ -50,6 +55,7 @@ internal sealed partial class MainForm : Form
         // 保存先は雛形に依存しない(2026-11-10 人の決定)ので、起動時に決まる。フォルダーは最初に書くときに作る。
         string directory = LearningDataDirectory(AppContext.BaseDirectory);
         _ledgerFile = new As100201CsvLedger(Path.Combine(directory, LedgerFileName));
+        _correctionFile = new As100201CorrectionFile(Path.Combine(directory, As100201CorrectionFile.FileName));
         _learning = new As100201LearningSession(_ledgerFile, _logger.SaveXdt)
         {
             SaveDirectory = directory
@@ -133,6 +139,13 @@ internal sealed partial class MainForm : Form
         _serialValueLabel.Font = new Font(Font.FontFamily, 14, FontStyle.Bold);
         _serialValueLabel.Margin = new Padding(0, 6, 0, 0);
         serialRow.Controls.Add(_serialValueLabel);
+        // 記録の訂正(2026-12-03 人の選択): 今の番号の記録の一覧から選んで直す(訂正.csv に書く。台帳は直さない)。
+        _correctionButton.AutoSize = true;
+        _correctionButton.MinimumSize = new Size(130, 34);
+        _correctionButton.Text = "記録の訂正";
+        _correctionButton.Margin = new Padding(24, 2, 0, 2);
+        _correctionButton.Click += (_, _) => OpenCorrections();
+        serialRow.Controls.Add(_correctionButton);
         table.Controls.Add(serialRow, 1, 2);
         table.SetColumnSpan(serialRow, 2);
         // 打ち間違えたときの直し方(2026-11-27 人の決定「案内だけ」)。変えられる・変えられないで文を替える(UpdateLearningControls)。
@@ -191,6 +204,7 @@ internal sealed partial class MainForm : Form
         bool serialEditable = SerialInputAllowed;
         _serialTextBox.Enabled = serialEditable;
         _serialButton.Enabled = serialEditable;
+        _correctionButton.Enabled = CorrectionAllowed;
         _serialHintLabel.Text = serial is null
             ? "番号を入れて「決定」（Enter でも決定）"
             : serialEditable
@@ -270,6 +284,33 @@ internal sealed partial class MainForm : Form
         }
     }
 
+    // 記録の訂正の窓を開いてよいか。番号が入っていて、測っていない・処理中でない・ほかの窓を出していないとき(SPEC「記録の訂正の画面」)。
+    private bool CorrectionAllowed =>
+        _learning is { Blocked: false, SerialNumber: not null } && _ledgerFile is not null && _correctionFile is not null &&
+        !_measurementStarted && !_operationInProgress && !_waveformRestartInProgress && !PanelBusy && !_serialDialogOpen &&
+        !_correctionDialogOpen && !_closing;
+
+    // 「記録の訂正」。今の番号の記録の一覧を出す窓を開く。閉じるまで PC の画面のほかのボタンは押せない(窓が前に出る)。
+    // Tab5 の操作は開いている間も今までどおり受け付ける(窓の一覧は「読み直す」で作り直す)。
+    private void OpenCorrections()
+    {
+        if (!CorrectionAllowed || _learning?.SerialNumber is not string serial || _ledgerFile is not As100201CsvLedger ledger ||
+            _correctionFile is not As100201CorrectionFile corrections) return;
+        _correctionDialogOpen = true;
+        UpdateControls();
+        try
+        {
+            AppendLog($"記録の訂正の窓を開きました（{serial}）。");
+            using var dialog = new As100201CorrectionDialog(serial, ledger.ReadRows, corrections, () => DateTime.Now, AppendLog);
+            dialog.ShowDialog(this);
+        }
+        finally
+        {
+            _correctionDialogOpen = false;
+            UpdateControls();
+        }
+    }
+
     // 台帳の写しを取る(2026-12-03 人の選択)。起動したときと、シリアル番号を決めたとき。
     // 写せなくても記録は止めない(ログに出すだけ)。
     private void BackupLedger(string reason)
@@ -283,6 +324,17 @@ internal sealed partial class MainForm : Form
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             AppendLog("台帳の写しを取れませんでした（記録は続けます）：" + ex.Message);
+        }
+        // 訂正.csv も同じ時に写す(記録の訂正の画面。2026-12-03)。
+        if (_correctionFile is null) return;
+        try
+        {
+            if (_correctionFile.Backup(DateTime.Now, reason) is string path)
+                AppendLog("訂正.csv の写しを取りました：" + Path.Combine(As100201CsvLedger.BackupFolderName, Path.GetFileName(path)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppendLog("訂正.csv の写しを取れませんでした（記録は続けます）：" + ex.Message);
         }
     }
 

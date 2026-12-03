@@ -2,7 +2,7 @@ namespace PSCAutomation.Apps.AS100201SwitchController;
 
 // スペーサーの箱の表示(厚さ mm)の一覧(2026-11-13、人が撮った箱の写真 3 枚から読み取った。修正案件\スペーサの寸法一覧画像)。
 // 正本はタッチパネルのスケッチ(firmware/Tab5LearningPanel の SPACER_THICKNESSES)。PC は届いた厚さを一覧と照らさずに記録するので、
-// ここは開発用の代わりのパネルの選択肢にだけ使う。箱が増えたらスケッチとここの両方を直す。
+// ここは開発用の代わりのパネルと、記録の訂正の窓(2026-12-03)の選択肢に使う。箱が増えたらスケッチとここの両方を直す。
 internal static class As100201SpacerCatalog
 {
     public static IReadOnlyList<string> Thicknesses { get; } =

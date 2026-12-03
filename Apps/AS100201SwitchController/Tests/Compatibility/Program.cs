@@ -65,6 +65,8 @@ internal static class Program
         LearningChecks.Run().GetAwaiter().GetResult();
         // 早送り(2026-12-03 承認)。画面を作るので、await の後に置く。
         FastForwardChecks.Run();
+        // 記録の訂正(2026-12-03 承認)。CorrectionChecks.cs の 2 グループ。訂正の窓を作るので、await の後に置く。
+        CorrectionChecks.Run();
         Console.WriteLine($"All {_passed} compatibility groups passed. No device or LOGGER application was opened.");
         return 0;
     }
