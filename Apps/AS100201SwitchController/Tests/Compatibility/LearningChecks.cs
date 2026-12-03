@@ -456,7 +456,15 @@ internal static class LearningChecks
         string line = r.PanelLine();
         string[] items = line[As100201JudgeResult.PanelPrefix.Length..].Split(';');
         Check(line.StartsWith("JUDGE:O|4.7", StringComparison.Ordinal) && items.Length == 6 && items[1] == "O|3.90 / 3.90 L/min" && items[2].StartsWith("X|8.5", StringComparison.Ordinal) &&
-            items[4].StartsWith("PC 立ち上がり 3.5〜4.8mA", StringComparison.Ordinal) && items[5].Contains("4.6〜6.4L/min"), "panel line: " + line);
+            items[4].StartsWith("PC 立ち上がり 3.0〜4.8mA", StringComparison.Ordinal) && items[5].StartsWith("CR 立ち上がり 9.5〜10.8mA", StringComparison.Ordinal) &&
+            items[5].Contains("4.6〜6.4L/min"), "panel line: " + line);
+        // PC の立ち上がりの範囲は 3.0〜4.8 mA(2026-12-03 人の指示。それまで 3.5〜4.8)。2.5 mA から流れ始める PC は約 3.24 mA で、今は合格(3.5 なら不合格)。
+        var early = new List<double>(); var earlyFlow = new List<double>();
+        for (int i = 0; i <= 1500; i++) { double x = -5 + i * 0.024; early.Add(x); earlyFlow.Add(x > 2.5 ? (x - 2.5) * 0.15 : 0.05); }
+        var earlyJudge = As100201Judgement.Judge(early, earlyFlow, 0.01, [new(true, false, 0)], settings);
+        var earlyOld = As100201Judgement.Judge(early, earlyFlow, 0.01, [new(true, false, 0)], settings with { PcRiseMin = 3.5 });
+        Check(settings.PcRiseMin == 3.0 && settings.PcRiseMax == 4.8 && earlyJudge.PcRise is { Mark: As100201JudgeMark.Pass } &&
+            earlyJudge.PcRise.Text.StartsWith("3.2", StringComparison.Ordinal) && earlyOld.PcRise.Mark == As100201JudgeMark.Fail, "pc rise 3.0 lower limit: " + earlyJudge.PcRise);
 
         // 片側だけ・30 mA まで届かない・流量なし・DC。
         var pcOnly = As100201Judgement.Judge(current, flow, 0.01, [new(true, false, 0)], settings);

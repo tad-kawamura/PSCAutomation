@@ -11,7 +11,8 @@ internal sealed record As100201JudgeSettings
     public double PcRiseThreshold { get; init; } = 0.132;
     public double CrRiseThreshold { get; init; } = 0.143;
     public int RiseOffsetPoints { get; init; } = 6;
-    public double PcRiseMin { get; init; } = 3.5;
+    // PC の下限は 2026-12-03 に人の指示で 3.5 → 3.0(上限 4.8 は同じ)。結果の Excel の雛形の値とは別になった。
+    public double PcRiseMin { get; init; } = 3.0;
     public double PcRiseMax { get; init; } = 4.8;
     public double CrRiseMin { get; init; } = 9.5;
     public double CrRiseMax { get; init; } = 10.8;
@@ -54,9 +55,9 @@ internal sealed record As100201JudgeResult(As100201JudgeItem PcRise, As100201Jud
 
     // 合格範囲の説明(Tab5 の結果の画面の下に出す)。
     public string PcRangeText => string.Create(CultureInfo.InvariantCulture,
-        $"PC 立ち上がり {Settings.PcRiseMin}〜{Settings.PcRiseMax}mA・定格 {Settings.PcRatedMin}〜{Settings.PcRatedMax}L/min（+{Settings.RatedCurrent}mA）");
+        $"PC 立ち上がり {Settings.PcRiseMin:0.0##}〜{Settings.PcRiseMax:0.0##}mA・定格 {Settings.PcRatedMin}〜{Settings.PcRatedMax}L/min（+{Settings.RatedCurrent}mA）");
     public string CrRangeText => string.Create(CultureInfo.InvariantCulture,
-        $"CR 立ち上がり {Settings.CrRiseMin}〜{Settings.CrRiseMax}mA・定格 {Settings.CrRatedMin}〜{Settings.CrRatedMax}L/min（-{Settings.RatedCurrent}mA）");
+        $"CR 立ち上がり {Settings.CrRiseMin:0.0##}〜{Settings.CrRiseMax:0.0##}mA・定格 {Settings.CrRatedMin}〜{Settings.CrRatedMax}L/min（-{Settings.RatedCurrent}mA）");
 
     // Tab5 へ送る行(版 13)。JUDGE:<PC 立ち上がり>;<PC 定格>;<CR 立ち上がり>;<CR 定格>;<PC の範囲>;<CR の範囲>。
     // 項目は <O|X|N>|<文>(O 合格・X 不合格・N 判定しない)。文には ; と | を入れない。
