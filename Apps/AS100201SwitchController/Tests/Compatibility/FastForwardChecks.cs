@@ -17,8 +17,8 @@ internal static class FastForwardChecks
         SegmentChecks();
         LedgerChecks();
         FormChecks();
-        Program.Pass("fast forward (2026-12-03): phase tracking from restart/frequency changes, forward-only wait, settings 0 or 0.05-1 Hz (default 0.2), " +
-            "judge/max flow skip the fast-forward range, pressed row note and time, form: 0.2 Hz only while measuring and phase known, re-press keeps speed, end returns 0.02 Hz, return failure -> phase unknown + output OFF");
+        Program.Pass("fast forward (2026-12-03): phase tracking from restart/frequency changes, forward-only wait, settings 0 or 0.05-1 Hz (default 0.5), " +
+            "judge/max flow skip the fast-forward range, pressed row note and time, form: 0.5 Hz (default) only while measuring and phase known, re-press keeps speed, end returns 0.02 Hz, return failure -> phase unknown + output OFF");
     }
 
     private static long Ticks(double seconds) => (long)(seconds * Stopwatch.Frequency);
@@ -47,24 +47,24 @@ internal static class FastForwardChecks
     private static void SettingsChecks()
     {
         var d = As100201SwitchSettings.Defaults;
-        Check(d.FastForwardHz == 0.2 && As100201WaveformSettings.FastForwardHz == 0.2, "fast forward default");
+        Check(d.FastForwardHz == 0.5 && As100201WaveformSettings.FastForwardHz == 0.5, "fast forward default (0.5 Hz, 2026-12-03 人の決定)");
         Check(As100201SwitchSettings.IsValidFastForward(0) && As100201SwitchSettings.IsValidFastForward(0.05) && As100201SwitchSettings.IsValidFastForward(1) &&
             !As100201SwitchSettings.IsValidFastForward(0.03) && !As100201SwitchSettings.IsValidFastForward(1.5) && !As100201SwitchSettings.IsValidFastForward(-0.1), "fast forward range");
         var problems = new List<string>();
-        Check((d with { FastForwardHz = 0.03 }).Normalize(problems).FastForwardHz == 0.2 && problems.Count == 1 && problems[0].StartsWith("FastForwardHz"), "out-of-range fast forward");
+        Check((d with { FastForwardHz = 0.03 }).Normalize(problems).FastForwardHz == 0.5 && problems.Count == 1 && problems[0].StartsWith("FastForwardHz"), "out-of-range fast forward");
         problems.Clear();
         Check((d with { FastForwardHz = 0 }).Normalize(problems).FastForwardHz == 0 && problems.Count == 0, "0 Hz (jump) kept");
-        // 今までの設定ファイル(項目なし)は 0.2 Hz、値があれば読む。
+        // 今までの設定ファイル(項目なし)は初期値 0.5 Hz、値があれば読む。
         string root = Path.Combine(Path.GetTempPath(), "AS100201FastForward_" + Guid.NewGuid().ToString("N"));
         try
         {
             Directory.CreateDirectory(root);
             var store = new As100201SwitchSettingsStore(root, Path.Combine(root, "local"));
             File.WriteAllText(store.PrimaryPath, "{\"PcSinglePhaseDegrees\": 350}");
-            Check(store.Load(out _).FastForwardHz == 0.2, "old settings file not default 0.2 Hz");
-            store.Save(d with { FastForwardHz = 0.5 });
-            Check(store.Load(out string? message).FastForwardHz == 0.5 && message is null, "saved fast forward not loaded");
-            Check(JsonDocument.Parse(File.ReadAllText(store.PrimaryPath)).RootElement.GetProperty("FastForwardHz").GetDouble() == 0.5, "fast forward not in file");
+            Check(store.Load(out _).FastForwardHz == 0.5, "old settings file not default 0.5 Hz");
+            store.Save(d with { FastForwardHz = 0.2 });
+            Check(store.Load(out string? message).FastForwardHz == 0.2 && message is null, "saved fast forward not loaded");
+            Check(JsonDocument.Parse(File.ReadAllText(store.PrimaryPath)).RootElement.GetProperty("FastForwardHz").GetDouble() == 0.2, "fast forward not in file");
         }
         finally { try { Directory.Delete(root, true); } catch (IOException) { } }
     }
@@ -153,8 +153,8 @@ internal static class FastForwardChecks
 
         // 早送りを始める: 周波数の 1 行だけ(位相・振幅・出力は送らない)。測っている位相は押したボタンにする。
         Call(form, "StartFastForward", pc, "PC 位相1");
-        Check(fake.Commands.SequenceEqual(new[] { ":SOURce:FREQuency:FIXed 0.2" }), "start commands: " + string.Join(" | ", fake.Commands));
-        Check(Get<object?>(form, "_fastForward") is not null && tracker.FrequencyHz == 0.2, "fast forward not running");
+        Check(fake.Commands.SequenceEqual(new[] { ":SOURce:FREQuency:FIXed 0.5" }), "start commands: " + string.Join(" | ", fake.Commands));
+        Check(Get<object?>(form, "_fastForward") is not null && tracker.FrequencyHz == 0.5, "fast forward not running");
         Check(Get<(As100201Switch, int)?>(form, "_lastWaveform") is (As100201Switch p1, 350) && p1.Line == pc.Line, "last waveform not the pressed button");
         // 押し直し: 速いまま新しい位置へ(周波数は送り直さない)。
         Call(form, "StartFastForward", cr, "CR 位相1");
@@ -170,7 +170,7 @@ internal static class FastForwardChecks
         Call(form, "StartFastForward", pc, "PC 位相1");
         object run = Get<object>(form, "_fastForward");
         Call(form, "LandFastForward", run, "PC 位相1");
-        Check(fake.Commands.Count == 4 && fake.Commands[^2] == ":SOURce:FREQuency:FIXed 0.2" && fake.Commands[^1] == ":SOURce:FREQuency:FIXed 0.02" &&
+        Check(fake.Commands.Count == 4 && fake.Commands[^2] == ":SOURce:FREQuency:FIXed 0.5" && fake.Commands[^1] == ":SOURce:FREQuency:FIXed 0.02" &&
             Get<object?>(form, "_fastForward") is null && tracker.FrequencyHz == 0.02, "land: " + string.Join(" | ", fake.Commands));
 
         // 途中で止めるときに 0.02 Hz に戻せない: 位相を分からないことにして、出力 OFF を試す(次は跳ばす)。
