@@ -47,7 +47,7 @@ internal static class LearningChecks
         // 並べる行は全部パネルの行として読め、重複がない(版 11: 発振器 6・バルブを動かす・着磁 1・減磁 4(しっかり・ちょんちょん 3)・ノズル 8・測り直す・
         // スペーサー 4・完了・取消・測定停止・判定(版 13)・最大流量の確認(版 14)・一時停止(版 18)・手順外の手直し 2(版 19))。
         var lines = As100201VirtualPanelLink.AllCommands.Select(c => c.Line).ToList();
-        Check(lines.Count == 38 && lines.Distinct().Count() == 38 && lines.Contains("PAUSE") && lines.Contains("ACT:REWORK:START") && lines.Contains("ACT:REWORK:DONE") && lines.Contains("ACT:NOZZLE:P:FAIL") && lines.Contains("ACT:DEMAG:TAP:FAIL") && lines.Contains("JUDGE") && lines.Contains("ACT:MAXFLOW:DONE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:0.450") &&
+        Check(lines.Count == 38 && lines.Distinct().Count() == 38 && lines.Contains("PAUSE") && lines.Contains("ACT:REWORK:START") && lines.Contains("ACT:REWORK:DONE") && lines.Contains("ACT:NOZZLE:P:FAIL") && lines.Contains("ACT:DEMAG:TAP:FAIL") && lines.Contains("JUDGE") && lines.Contains("ACT:MAXFLOW:DONE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:0.450:NA") &&
             lines[0] == "PHASE:PC1" && lines.Contains("VALVE") && lines.Contains("REMEASURE") &&
             lines[^6] == "DONE" && lines[^5] == "UNDO" && lines[^4] == "STOP" && lines[^3] == "JUDGE" && lines[^2] == "ACT:MAXFLOW:DONE" && lines[^1] == "PAUSE", "virtual panel command list");
         Check(!link.Press("ACT:MAG") && received.Count == 0, "pressed before connection");
@@ -158,12 +158,15 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("STOP", out c) && c.Kind == As100201PanelCommandKind.Stop && c.DisplayName == "測定停止", "STOP");
         Check(As100201PanelCommand.TryParse("PAUSE", out c) && c.Kind == As100201PanelCommandKind.Pause && c.DisplayName == "一時停止" &&
             !As100201PanelCommand.TryParse("PAUSE:MOVED", out _), "PAUSE (v18)");
-        // スペーサーは向き・入れた厚さ・外した厚さ(どちらも箱の表示。版 15)。「程度」は空(版 14 までは表示との差)。
-        Check(As100201PanelCommand.TryParse("ACT:SPACER:R:DOWN:0.540:0.550", out c) && c.Operation == As100201Operation.SpacerR && c.Direction == "下げる" &&
-            c.Thickness == "0.540" && c.RemovedThickness == "0.550" && c.Degree == "" && c.DisplayName == "スペーサー R 側（下げる・0.550→0.540）", "SPACER R DOWN 0.550 -> 0.540");
-        Check(As100201PanelCommand.TryParse("ACT:SPACER:P:UP:0.271:0.593", out c) && c.Operation == As100201Operation.SpacerP && c.Direction == "上げる" &&
-            c.Thickness == "0.271" && c.RemovedThickness == "0.593", "SPACER P UP");
-        Check(As100201PanelCommand.TryParse("ACT:SPACER:P:UP:0.450:0.450", out c) && c.Thickness == "0.450" && c.RemovedThickness == "0.450", "SPACER same thickness kept");
+        // スペーサーは向き・入れた厚さ・外した厚さ(どちらも箱の表示。版 15)と、入れた厚さの表示との差(μm。版 20 で戻した)。
+        // 差は「程度」の列(版 3〜14 と同じ言葉)。
+        Check(As100201PanelCommand.TryParse("ACT:SPACER:R:DOWN:0.540:0.550:+2", out c) && c.Operation == As100201Operation.SpacerR && c.Direction == "下げる" &&
+            c.Thickness == "0.540" && c.RemovedThickness == "0.550" && c.Degree == "差+2μm" && c.DisplayName == "スペーサー R 側（下げる・0.550→0.540・差+2μm）", "SPACER R DOWN 0.550 -> 0.540 +2");
+        Check(As100201PanelCommand.TryParse("ACT:SPACER:P:UP:0.271:0.593:-3", out c) && c.Operation == As100201Operation.SpacerP && c.Direction == "上げる" &&
+            c.Thickness == "0.271" && c.RemovedThickness == "0.593" && c.Degree == "差-3μm", "SPACER P UP -3");
+        Check(As100201PanelCommand.TryParse("ACT:SPACER:P:UP:0.450:0.450:0", out c) && c.Thickness == "0.450" && c.RemovedThickness == "0.450" && c.Degree == "差0μm", "SPACER same thickness kept, 0");
+        Check(As100201PanelCommand.TryParse("ACT:SPACER:P:UP:0.450:0.460:NA", out c) && c.Degree == "差未測定" &&
+            As100201PanelCommand.TryParse("ACT:SPACER:P:UP:0.450:0.460:+50", out c) && c.Degree == "差+50μm", "SPACER not measured / range");
         Check(As100201PanelCommand.TryParse("ACT:MAG", out c) && c.RemovedThickness == "", "removed thickness only on spacer");
         Check(As100201PanelCommand.ThicknessText("", "0.540") == "0.540" && As100201PanelCommand.ThicknessText("0.550", "0.540") == "0.550→0.540" &&
             As100201PanelCommand.ThicknessText("", "") == "", "thickness text");
@@ -175,24 +178,29 @@ internal static class LearningChecks
             "ACT:NOZZLE:P:UP", "ACT:SPACER:P", "ACT:SPACER:P:UP", "ACT:SPACER:R:DOWN", "ACT:SPACER:P:IN:0.450:0", "ACT:SPACER:P:UP:0.45:0", "ACT:SPACER:P:UP:.4500:0",
             "ACT:SPACER:P:UP:0.450", "ACT:SPACER:P:UP:0.450:2", "ACT:SPACER:P:UP:0.450:+0", "ACT:SPACER:P:UP:0.450:na", "ACT:SPACER:P:UP:0.450:+2:1",
             // 版 14 までの表示との差の行(版 15 では外した厚さの所)と、形の違う外した厚さ。
-            "ACT:SPACER:P:UP:0.450:NA", "ACT:SPACER:P:UP:0.450:+2", "ACT:SPACER:R:DOWN:0.450:-3", "ACT:SPACER:R:DOWN:0.450:0", "ACT:SPACER:P:UP:0.450:0.45", "ACT:SPACER:P:UP:0.450:0.550:0.540",
+            "ACT:SPACER:P:UP:0.450:NA", "ACT:SPACER:P:UP:0.450:+2", "ACT:SPACER:R:DOWN:0.450:-3", "ACT:SPACER:R:DOWN:0.450:0", "ACT:SPACER:P:UP:0.450:0.45:NA", "ACT:SPACER:P:UP:0.450:0.550:0.540",
+            // 版 15〜19 の差のない行と、形の違う差(版 20)。
+            "ACT:SPACER:P:UP:0.450:0.460", "ACT:SPACER:R:DOWN:0.540:0.550", "ACT:SPACER:P:UP:0.450:0.460:2", "ACT:SPACER:P:UP:0.450:0.460:+0", "ACT:SPACER:P:UP:0.450:0.460:-0",
+            "ACT:SPACER:P:UP:0.450:0.460:na", "ACT:SPACER:P:UP:0.450:0.460:+51", "ACT:SPACER:P:UP:0.450:0.460:", "ACT:SPACER:P:UP:0.450:0.460:+2:1", "ACT:SPACER:P:UP:0.450:0.460:NA:moved",
             "act:mag", "DONE ", "UNDO:1", "HOLD", "HOLD:1", "PC_go", "PHASE:", "PHASE:PC4", "PHASE:CR0", "PHASE:DC", "PHASE:DCX", "PHASE:dcp", "PHASE:pc1", "PHASE:PC1:NOZZLE", "VALVE:1", "STOP ", "REMEASURE:PC1",
             "DIAG_FRAME:1:250", "AS100201_PANEL_READY:1", "" })
             Check(!As100201PanelCommand.TryParse(bad, out _), "accepted bad panel line: " + bad);
         Check(As100201PanelProtocol.Ack(As100201PanelCommand.Parse("ACT:NOZZLE:P:START")) == "ACK:ACT:NOZZLE:P:START", "ACK format");
         Check(As100201PanelProtocol.Nak("理由") == "NAK:理由", "NAK format");
-        // 代わりのパネル: スペーサーだけ入れた厚さと外した厚さを差し替える(版 15)。
-        Check(As100201VirtualPanelLink.WithSpacer(As100201PanelCommand.Parse("ACT:SPACER:R:UP:0.450:0.450"), "0.510", "0.500").Line == "ACT:SPACER:R:UP:0.510:0.500" &&
-            As100201VirtualPanelLink.WithSpacer(As100201PanelCommand.Parse("ACT:MAG"), "0.510", "0.500").Line == "ACT:MAG", "virtual spacer");
+        // 代わりのパネル: スペーサーだけ入れた厚さ・外した厚さ・差を差し替える(版 20)。
+        Check(As100201VirtualPanelLink.WithSpacer(As100201PanelCommand.Parse("ACT:SPACER:R:UP:0.450:0.450:NA"), "0.510", "0.500", "+1").Line == "ACT:SPACER:R:UP:0.510:0.500:+1" &&
+            As100201VirtualPanelLink.WithSpacer(As100201PanelCommand.Parse("ACT:MAG"), "0.510", "0.500", "+1").Line == "ACT:MAG", "virtual spacer");
         Check(As100201SpacerCatalog.Thicknesses.Count == 49 && As100201SpacerCatalog.Thicknesses.Distinct().Count() == 49 &&
-            As100201SpacerCatalog.Thicknesses.All(t => As100201PanelCommand.TryParse($"ACT:SPACER:P:UP:{t}:{t}", out _)), "spacer catalog");
+            As100201SpacerCatalog.Thicknesses.All(t => As100201PanelCommand.TryParse($"ACT:SPACER:P:UP:{t}:{t}:NA", out _)), "spacer catalog");
+        Check(As100201SpacerCatalog.Differences.SequenceEqual(new[] { "NA", "-3", "-2", "-1", "0", "+1", "+2", "+3" }) &&
+            As100201SpacerCatalog.Differences.All(d => As100201PanelCommand.TryParse($"ACT:SPACER:R:DOWN:0.450:0.460:{d}", out _)), "spacer differences");
         // 版 5(2026-11-26): 操作の行の後ろの :MOVED(測定中に動かした)。どの操作にも付く。台帳の言葉は変えず、印だけ足す。
         Check(As100201PanelCommand.TryParse("ACT:MAG:MOVED", out c) && c.Moved && c.Operation == As100201Operation.Magnetize && c.Line == "ACT:MAG:MOVED" &&
             c.DisplayName == "着磁（測定中に動かした）", "MAG MOVED");
         Check(As100201PanelCommand.TryParse("ACT:NOZZLE:R:START:MOVED", out c) && c.Moved && c.NozzleStep == As100201NozzleStep.Start &&
             c.DisplayName == "ノズル R 側（合わせ始め・測定中に動かした）", "NOZZLE MOVED");
         Check(As100201PanelCommand.TryParse("ACT:DEMAG:FULL:MOVED", out c) && c.Moved && c.Degree == "しっかり", "DEMAG MOVED");
-        Check(As100201PanelCommand.TryParse("ACT:SPACER:P:UP:0.450:0.460:MOVED", out c) && c.Moved && c.Thickness == "0.450" && c.RemovedThickness == "0.460", "SPACER MOVED");
+        Check(As100201PanelCommand.TryParse("ACT:SPACER:P:UP:0.450:0.460:NA:MOVED", out c) && c.Moved && c.Thickness == "0.450" && c.RemovedThickness == "0.460" && c.Degree == "差未測定", "SPACER MOVED");
         Check(As100201PanelCommand.TryParse("ACT:MAG", out c) && !c.Moved, "MAG marked as moved");
         Check(As100201PanelProtocol.Ack(As100201PanelCommand.Parse("ACT:MAG:MOVED")) == "ACK:ACT:MAG:MOVED", "ACK keeps the mark");
         foreach (string bad in new[] { "ACT:MOVED", "ACT::MOVED", "ACT:MAG:MOVED:MOVED", "ACT:MAG:moved", "DONE:MOVED", "UNDO:MOVED", "HOLD:MOVED", "ACT:DEMAG:MOVED",
@@ -212,7 +220,9 @@ internal static class LearningChecks
         // 版 17(2026-12-02、ちょんちょんの「合わせられない」)。版 16 までのスケッチは書き込み直しを求める。
         // 版 18(2026-12-02、上の帯の一時停止 PAUSE)。版 17 までのスケッチは書き込み直しを求める。
         // 版 19(2026-12-02、手順外の手直し ACT:REWORK と REWORK:)。版 18 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:19") is null, "panel version 19 rejected");
+        // 版 20(2026-12-03、スペーサーの表示との差を戻した。ACT:SPACER が 7 つに)。版 19 までのスケッチは書き込み直しを求める。
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:20") is null, "panel version 20 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:19")?.Contains("版 19") == true, "panel version 19 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:18")?.Contains("版 18") == true, "panel version 18 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:17")?.Contains("版 17") == true, "panel version 17 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:16")?.Contains("版 16") == true, "panel version 16 accepted");
@@ -256,7 +266,7 @@ internal static class LearningChecks
         Check(As100201PanelProtocol.CheckHello("AS100201_READY:2") is not null && As100201PanelProtocol.CheckHello(null)?.Contains("不明") == true, "Arduino reply accepted as panel");
         Check(As100201PanelProtocol.HelloRequest != "AS100201_PING" && !As100201PanelProtocol.HelloPrefix.StartsWith(As100201ArduinoProtocol.HelloPrefix) &&
             !As100201ArduinoProtocol.HelloPrefix.StartsWith(As100201PanelProtocol.HelloPrefix), "panel and Arduino hello strings collide");
-        Pass("panel lines (v6): PHASE / VALVE / REMEASURE / STOP, ACT:MAG / DEMAG / NOZZLE START+DONE+CANCEL / SPACER inserted+removed thickness (v15; v14 diff rejected) / DONE / UNDO parsed with ledger words; :MOVED mark on operations; v5 lines (nozzle direction, HOLD) and malformed lines rejected; ACK/NAK; LAST:; STATE / GOTO / MSG; panel version 6 only; screen lines incl. NOZZLE:P/R are not commands");
+        Pass("panel lines (v6): PHASE / VALVE / REMEASURE / STOP, ACT:MAG / DEMAG / NOZZLE START+DONE+CANCEL / SPACER inserted+removed thickness+diff (v20; v15-19 without diff and v14 rejected) / DONE / UNDO parsed with ledger words; :MOVED mark on operations; v5 lines (nozzle direction, HOLD) and malformed lines rejected; ACK/NAK; LAST:; STATE / GOTO / MSG; panel version 6 only; screen lines incl. NOZZLE:P/R are not commands");
     }
 
     // 2. 台帳の行の組み立て(CSV の形)
@@ -474,7 +484,7 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE", out var c) && c.Kind == As100201PanelCommandKind.MaxFlowCheck &&
             c.Operation == As100201Operation.MaxFlow && c.DisplayName == "最大流量を確認した" &&
             !As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE:MOVED", out _) && !As100201PanelCommand.TryParse("ACT:MAXFLOW:START", out _), "MAXFLOW line");
-        Check(As100201PanelProtocol.PanelVersion == 19 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 19");
+        Check(As100201PanelProtocol.PanelVersion == 20 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 20");
 
         // 高い・合う・低い: 判定と同じ模擬の波形(PC +30 mA で 3.90、CR -30 mA で 5.13〜5.14 L/min)。
         var current = new List<double>();
@@ -538,7 +548,7 @@ internal static class LearningChecks
         // 減磁・着磁・スペーサーで①も②も最初から。取り消せば両方戻る。ノズルを触っても②は済んだまま。
         Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:FULL")) == "ACK:ACT:DEMAG:FULL" && !s.MaxFlowChecked && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "demag resets max flow");
         Check(s.HandleCommand(undo) == "ACK:UNDO" && s.MaxFlowChecked && s.NozzleChecksDone, "undo demag restores max flow");
-        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:R:DOWN:0.450:0.460")) == "ACK:ACT:SPACER:R:DOWN:0.450:0.460" && !s.MaxFlowChecked, "spacer resets max flow");
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:R:DOWN:0.450:0.460:NA")) == "ACK:ACT:SPACER:R:DOWN:0.450:0.460:NA" && !s.MaxFlowChecked, "spacer resets max flow");
         s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
         s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK"));
         s.MeasurementStopped("PC・CR", "PC+CR", "350/250", As100201LearningSession.StopByMaxFlowChecked);
@@ -669,12 +679,12 @@ internal static class LearningChecks
             ledger.Rows[^1].Note == "取消の対象: 測定 09:00:12 PC（使わない）" && s.MeasurementCount == 3 && saved.Count == savedBefore, "undo measurement: " + ledger.Rows[^1].Note);
         Check(s.HandleCommand(undo).StartsWith("NAK:") && logs.Any(l => l.Contains("を使わないにしました")), "second undo after measurement");
         // 測定を取り消したら、その前(ノズルの操作)に戻るので、次の操作は「直前の測定なし」。
-        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:R:DOWN:0.540:0.550")) == "ACK:ACT:SPACER:R:DOWN:0.540:0.550" &&
-            ledger.Rows[^1] is { Operation: "スペーサー R", Direction: "下げる", Thickness: "0.540", RemovedThickness: "0.550", Degree: "", Note: "直前の測定なし" }, "spacer after undone measurement: " + ledger.Rows[^1].Note);
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:R:DOWN:0.540:0.550:+2")) == "ACK:ACT:SPACER:R:DOWN:0.540:0.550:+2" &&
+            ledger.Rows[^1] is { Operation: "スペーサー R", Direction: "下げる", Thickness: "0.540", RemovedThickness: "0.550", Degree: "差+2μm", Note: "直前の測定なし" }, "spacer after undone measurement: " + ledger.Rows[^1].Note);
         foreach (string line in new[] { "PHASE:CR2", "VALVE", "REMEASURE", "STOP" })
             Check(s.HandleCommand(As100201PanelCommand.Parse(line)) == "ACK:" + line && ledger.Rows[^1].Operation == "スペーサー R", line + " wrote a ledger row");
-        Check(s.HandleCommand(undo) == "ACK:UNDO" && ledger.Rows[^1] is { Operation: "スペーサー R", Direction: "下げる", Thickness: "0.540", RemovedThickness: "0.550", Degree: "" } &&
-            ledger.Rows[^1].Note.EndsWith(" スペーサー R（下げる・0.550→0.540）"), "undo spacer");
+        Check(s.HandleCommand(undo) == "ACK:UNDO" && ledger.Rows[^1] is { Operation: "スペーサー R", Direction: "下げる", Thickness: "0.540", RemovedThickness: "0.550", Degree: "差+2μm" } &&
+            ledger.Rows[^1].Note.EndsWith(" スペーサー R（下げる・0.550→0.540・差+2μm）"), "undo spacer");
         // 押した行は取消の対象を変えない: 測定 → 押した → 取消 で、その測定を取り消す。
         s.MeasurementStopped("CR", "CR", "140", As100201LearningSession.StopByPanel);
         s.MeasurementCompleted("CR", "CR", "140");
@@ -883,7 +893,7 @@ internal static class LearningChecks
         Check(s.HandleCommand(undo) == "ACK:UNDO" && s.AligningTap && s.AligningGotoLine == "GOTO:DEMAG:TAP" && s.NozzleChecksDone, "tap fail undo reopens");
         s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:FAIL"));
         // 続けてスペーサー: 行が「合わせられない → スペーサー」の順に並ぶ。
-        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:P:UP:0.460:0.450")) == "ACK:ACT:SPACER:P:UP:0.460:0.450" &&
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:P:UP:0.460:0.450:-1")) == "ACK:ACT:SPACER:P:UP:0.460:0.450:-1" &&
             ledger.Rows[^2].Note.StartsWith("合わせられない") && ledger.Rows[^1].Operation == "スペーサー P" && !s.NozzleChecksDone, "tap fail then spacer");
         CheckBothNozzles();
         // 戻る(押し間違い): 合わせ始めを取り消す。ノズルの確認は済んだまま。
@@ -901,9 +911,9 @@ internal static class LearningChecks
         // 2026-12-01 午後(SN207): 着磁・スペーサーも記録した時点でノズルの確認から。取り消せば済んだに戻る。ノズルの確認の行は戻さない。
         Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:MAG")) == "ACK:ACT:MAG" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "mag resets checks");
         Check(s.HandleCommand(undo) == "ACK:UNDO" && s.NozzleChecksDone, "undo mag restores checks");
-        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:P:UP:0.450:0.460")) == "ACK:ACT:SPACER:P:UP:0.450:0.460" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "spacer P resets checks");
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:P:UP:0.450:0.460:0")) == "ACK:ACT:SPACER:P:UP:0.450:0.460:0" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "spacer P resets checks");
         Check(s.HandleCommand(undo) == "ACK:UNDO" && s.NozzleChecksDone, "undo spacer restores checks");
-        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:R:DOWN:0.450:0.440")) == "ACK:ACT:SPACER:R:DOWN:0.450:0.440" && !s.NozzleChecksDone, "spacer R resets checks");
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:R:DOWN:0.450:0.440:+3")) == "ACK:ACT:SPACER:R:DOWN:0.450:0.440:+3" && !s.NozzleChecksDone, "spacer R resets checks");
         CheckBothNozzles();
         s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:START"));
         s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:DONE"));
@@ -993,7 +1003,7 @@ internal static class LearningChecks
         // 手直し中は完了・ほかの操作・バルブを動かす・最大流量の確認を断る(行は増えない)。取消は受け付ける。
         rows = ledger.Rows.Count;
         Check(s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "NAK:" + As100201LearningSession.NakReworkingDone &&
-            s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:R:DOWN:0.540:0.550")) == "NAK:" + As100201LearningSession.NakReworkingOperation &&
+            s.HandleCommand(As100201PanelCommand.Parse("ACT:SPACER:R:DOWN:0.540:0.550:NA")) == "NAK:" + As100201LearningSession.NakReworkingOperation &&
             s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:START")) == "NAK:" + As100201LearningSession.NakReworkingOperation &&
             s.ValveRefusal(false) == As100201LearningSession.NakReworkingOperation && s.ValveRefusal(true) == As100201LearningSession.NakReworkingOperation &&
             s.RecordMaxFlowCheck(@"C:\fake\SN001\x.xdt", "x") == "NAK:" + As100201LearningSession.NakReworkingOperation &&
@@ -1161,7 +1171,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:19";
+        public string HelloReply = "AS100201_PANEL_READY:20";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -1238,7 +1248,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:19";
+        link.HelloReply = "AS100201_PANEL_READY:20";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }

@@ -48,7 +48,9 @@ internal sealed class As100201PanelProtocol : IDisposable
     //   台帳にほかの行は書かず、画面・合わせている途中・①②は変えない。番号が無くても受け付ける。
     // 版 19(2026-12-02): 手順外の手直しの区切り(ACT:REWORK:START|DONE)。始めから終えまでは手直し中(PC → Tab5 の REWORK:0|1)。
     //   手直し中の測定の行の備考に「手直し中」、完了・バルブを動かす・ほかの操作は断る。終えたらノズルの確認(①②)から。
-    public const int PanelVersion = 19;
+    // 版 20(2026-12-03): スペーサーの表示との差(μm)を戻した。外した厚さ → 入れた厚さ → 差
+    //   (ACT:SPACER:<側>:<向き>:<入れた厚さ>:<外した厚さ>:<差>。差は版 14 までと同じく台帳の「程度」の列)。
+    public const int PanelVersion = 20;
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null

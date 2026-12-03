@@ -16,6 +16,9 @@ internal static class As100201SpacerCatalog
     ];
 
     // 版 15(2026-12-01): 表示との差(μm)の選択肢はやめた(簡易に測れないため)。外した厚さも同じ一覧から選ぶ。
+    // 版 20(2026-12-03、人の決定「簡易的に測ることにした」): 表示との差の選択肢を戻した。パネルと同じ ±3 と「測っていない」(NA)。
+    public static IReadOnlyList<string> Differences { get; } =
+        ["NA", "-3", "-2", "-1", "0", "+1", "+2", "+3"];
 
     public const string DefaultThickness = "0.450";
 }

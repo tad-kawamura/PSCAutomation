@@ -64,7 +64,7 @@ internal enum As100201NozzleStep
 
 // タッチパネル(M5Stack Tab5)から届く確定済みの 1 行(SPEC_調整操作の記録.md「タッチパネルとのやり取り」「版 6 の変更」)。
 // 2 画面目以降の選択と取消の確認はパネルの中で完結し、PC には確定した 1 行だけが届く。
-//   ACT:MAG / ACT:DEMAG:FULL|TAP / ACT:NOZZLE:P|R:START|DONE|CHECK(CHECK は版 9)・FAIL(版 16)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>(版 15)/ DONE / UNDO
+//   ACT:MAG / ACT:DEMAG:FULL|TAP / ACT:NOZZLE:P|R:START|DONE|CHECK(CHECK は版 9)・FAIL(版 16)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>:<差>(版 20。版 15〜19 は差なし)/ DONE / UNDO
 //   PHASE:PC1|PC2|PC3|CR1|CR2|CR3(位相3 は版 8) / VALVE / REMEASURE / STOP / ACT:NOZZLE:P|R:CANCEL
 //   ACT:DEMAG:TAP:START|DONE|CANCEL(版 11。ちょんちょんの合わせ始め・合わせた・戻る)・FAIL(版 17。合わせられない)
 //   JUDGE(版 13。判定ボタン)
@@ -75,13 +75,18 @@ internal enum As100201NozzleStep
 // 測っていなければ NA)を選ぶ。台帳に書く言葉(操作・方向・程度・厚さ)はここで決める。スペーサーの差は「程度」の列に書く。
 // 版 15(2026-12-01、人の決定): 表示との差はミクロン単位で簡易に測れないのでやめ、代わりに外した厚さ(箱の表示)を選ぶ。
 // 行は ACT:SPACER:<側>:<向き>:<入れた厚さ>:<外した厚さ>。入れた厚さは今までどおり「厚さ」、外した厚さは「外した厚さ」の列に書き、「程度」は空。
+// 版 20(2026-12-03、人の決定「簡易的に測ることにした」): 入れた厚さの表示との差(μm)を戻した。外した厚さ → 入れた厚さ → 差。
+// 行は ACT:SPACER:<側>:<向き>:<入れた厚さ>:<外した厚さ>:<差>。差は版 3〜14 と同じく「程度」の列(差+2μm / 差0μm / 差未測定)。
 // 版 5(2026-11-26、人の決定): 操作の行(ACT:、戻るを除く)の後ろに :MOVED(測定中に動かした)が付くことがある。
 // 版 6(2026-11-27、人の承認): Arduino のスイッチを Tab5 にまとめた(発振器・バルブを動かす・測り直す・測定停止)。
 // ノズルは方向(近づける / 離す)をやめ、合わせ始め(START)と合わせた(DONE)にした。パネルに触れた合図(HOLD)はなくした。
 internal readonly record struct As100201PanelCommand(
     string Line, As100201PanelCommandKind Kind, As100201Operation? Operation, string Direction, string Degree, string Thickness = "")
 {
-    // 版 5(2026-11-26): 「測定中に動かした」の印。操作の行の後ろに付く(例 ACT:SPACER:P:UP:0.450:NA:MOVED)。
+    // 表示との差として受け付ける範囲(μm)。パネルが出すのは ±3 だが、パネル側の選択肢を広げても PC を直さなくてよいようにする(版 3・版 20)。
+    public const int MaxThicknessDifferenceMicrometers = 50;
+    public const string NotMeasured = "NA";
+    // 版 5(2026-11-26): 「測定中に動かした」の印。操作の行の後ろに付く(例 ACT:SPACER:P:UP:0.450:0.460:NA:MOVED)。
     public const string MovedSuffix = ":MOVED";
     public const string MovedText = "測定中に動かした";
     // 台帳の「備考」に書くノズルの段階(版 6)。
@@ -291,12 +296,12 @@ internal readonly record struct As100201PanelCommand(
                 result = new(line, As100201PanelCommandKind.Operation, As100201Operation.Rework, "",
                     parts[2] == "START" ? ReworkStartDegree : ReworkDoneDegree) { PhaseButton = "" };
                 return true;
-            // 版 15: 5 つ目は入れた厚さ、6 つ目は外した厚さ(版 14 までの表示との差 NA / +2 などは受け付けない)。
-            case "SPACER" when parts.Length == 6 && parts[2] is "P" or "R" && parts[3] is "UP" or "DOWN" &&
-                IsThickness(parts[4]) && IsThickness(parts[5]):
+            // 版 20: 5 つ目は入れた厚さ、6 つ目は外した厚さ、7 つ目は入れた厚さの表示との差(版 15〜19 の差なしの形は受け付けない)。
+            case "SPACER" when parts.Length == 7 && parts[2] is "P" or "R" && parts[3] is "UP" or "DOWN" &&
+                IsThickness(parts[4]) && IsThickness(parts[5]) && TryDescribeDifference(parts[6], out string difference):
                 result = new(line, As100201PanelCommandKind.Operation,
                     parts[2] == "P" ? As100201Operation.SpacerP : As100201Operation.SpacerR,
-                    parts[3] == "UP" ? "上げる" : "下げる", "", parts[4]) { PhaseButton = "", RemovedThickness = parts[5] };
+                    parts[3] == "UP" ? "上げる" : "下げる", difference, parts[4]) { PhaseButton = "", RemovedThickness = parts[5] };
                 return true;
             default:
                 return false;
@@ -307,4 +312,20 @@ internal readonly record struct As100201PanelCommand(
     private static bool IsThickness(string text) =>
         text.Length == 5 && char.IsAsciiDigit(text[0]) && text[1] == '.' &&
         char.IsAsciiDigit(text[2]) && char.IsAsciiDigit(text[3]) && char.IsAsciiDigit(text[4]);
+
+    // 表示との差(μm)。NA(測っていない)・0・+n・-n。台帳の「程度」の列に書く言葉にする(版 3〜14。版 20 で戻した)。
+    private static bool TryDescribeDifference(string text, out string description)
+    {
+        description = "";
+        if (text == NotMeasured)
+        {
+            description = "差未測定";
+            return true;
+        }
+        if (text.Length == 0 || (text != "0" && text[0] is not ('+' or '-'))) return false;
+        if (!int.TryParse(text, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out int value) ||
+            Math.Abs(value) > MaxThicknessDifferenceMicrometers || (value == 0 && text != "0")) return false;
+        description = value == 0 ? "差0μm" : $"差{value:+0;-0}μm";
+        return true;
+    }
 }

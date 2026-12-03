@@ -69,16 +69,20 @@ internal sealed partial class MainForm : Form
             _virtualCommandComboBox.Items.Add(command);
         _virtualCommandComboBox.SelectedIndex = 0;
         commands.Controls.Add(_virtualCommandComboBox);
-        // スペーサーのときだけ使う: 外した厚さと入れた厚さ(箱の表示)。パネルの 3・4 画面目の代わり(版 15。版 14 までは厚さと差)。
+        // スペーサーのときだけ使う: 外した厚さ・入れた厚さ(箱の表示)と、入れた厚さの表示との差(μm)。パネルの 3〜5 画面目の代わり
+        // (版 20。版 15〜19 は差なし、版 14 までは厚さと差)。
         var removed = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 80, Margin = new Padding(0, 6, 4, 0) };
-        var thickness = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 80, Margin = new Padding(0, 6, 8, 0) };
+        var thickness = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 80, Margin = new Padding(0, 6, 4, 0) };
+        var difference = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 60, Margin = new Padding(0, 6, 8, 0) };
         foreach (string t in As100201SpacerCatalog.Thicknesses)
         {
             removed.Items.Add(t);
             thickness.Items.Add(t);
         }
+        foreach (string d in As100201SpacerCatalog.Differences) difference.Items.Add(d);
         removed.SelectedItem = thickness.SelectedItem = As100201SpacerCatalog.DefaultThickness;
-        void UpdateSpacerInputs() => removed.Enabled = thickness.Enabled =
+        difference.SelectedItem = As100201PanelCommand.NotMeasured;
+        void UpdateSpacerInputs() => removed.Enabled = thickness.Enabled = difference.Enabled =
             _virtualCommandComboBox.SelectedItem is As100201PanelCommand { Operation: As100201Operation.SpacerP or As100201Operation.SpacerR };
         _virtualCommandComboBox.SelectedIndexChanged += (_, _) => UpdateSpacerInputs();
         UpdateSpacerInputs();
@@ -86,10 +90,13 @@ internal sealed partial class MainForm : Form
         commands.Controls.Add(removed);
         commands.Controls.Add(new Label { AutoSize = true, Text = "入れた", Margin = new Padding(0, 10, 2, 0), ForeColor = SystemColors.ControlText });
         commands.Controls.Add(thickness);
+        commands.Controls.Add(new Label { AutoSize = true, Text = "差μm", Margin = new Padding(0, 10, 2, 0), ForeColor = SystemColors.ControlText });
+        commands.Controls.Add(difference);
         commands.Controls.Add(VirtualButton("送る", () =>
         {
             if (_virtualCommandComboBox.SelectedItem is As100201PanelCommand selected)
-                PressVirtualPanel(As100201VirtualPanelLink.WithSpacer(selected, (string)thickness.SelectedItem!, (string)removed.SelectedItem!));
+                PressVirtualPanel(As100201VirtualPanelLink.WithSpacer(selected, (string)thickness.SelectedItem!, (string)removed.SelectedItem!,
+                    (string)difference.SelectedItem!));
         }));
         // よく使うものはボタンにも出す(版 6: 1 画面目の PC 位相1・CR 位相1・バルブを動かす、ノズルの画面の測り直す)。
         foreach (string line in new[] { "PHASE:PC1", "PHASE:CR1", "VALVE", "REMEASURE", "ACT:MAG", "DONE", "UNDO" })
