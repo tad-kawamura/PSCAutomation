@@ -5,6 +5,7 @@ internal enum As100201PanelCommandKind
     // 操作ボタン(着磁・減磁・ノズル P/R の合わせ始めと合わせた・スペーサー P/R)
     Operation,
     // 完了ボタン(盲栓確認 OK。1 個体の終わり)
+    // 版 23: 判定が合格になっていないときは Tab5 の確認の画面で「それでも完了する」を押すと DONE:FORCE(Force が true)
     Done,
     // 取消ボタン(直前の記録を無効にする。パネル側で確認「はい」を押したあとに届く)
     Undo,
@@ -71,6 +72,7 @@ internal enum As100201NozzleStep
 //   ACT:MAXFLOW:DONE(版 14。最大流量の確認の「確認した」。:MOVED は付かない)
 //   PAUSE(版 18。上の帯の一時停止)
 //   ACT:REWORK:START|DONE(版 19。手順外の手直しを始める・終えた。:MOVED が付くことがある)
+//   DONE:FORCE(版 23。判定が合格になっていないまま完了する)
 // 版 3(2026-11-13、人の指示): スペーサーは向きのあとに厚さ(箱の表示、mm。例 0.450)と、表示との差(μm。例 +2 / -1 / 0、
 // 測っていなければ NA)を選ぶ。台帳に書く言葉(操作・方向・程度・厚さ)はここで決める。スペーサーの差は「程度」の列に書く。
 // 版 15(2026-12-01、人の決定): 表示との差はミクロン単位で簡易に測れないのでやめ、代わりに外した厚さ(箱の表示)を選ぶ。
@@ -111,6 +113,9 @@ internal readonly record struct As100201PanelCommand(
     public As100201NozzleStep NozzleStep { get; init; }
     // 発振器のボタン(PC1 / PC2 / CR1 / CR2)。Phase 以外は空。
     public string PhaseButton { get; init; } = "";
+
+    // 判定が合格になっていないまま完了する(DONE:FORCE。版 23)。
+    public bool Force { get; init; }
 
     // スペーサーで外した厚さ(箱の表示 mm。版 15)。スペーサー以外は空。
     public string RemovedThickness { get; init; } = "";
@@ -171,7 +176,7 @@ internal readonly record struct As100201PanelCommand(
         {
             switch (Kind)
             {
-                case As100201PanelCommandKind.Done: return "完了";
+                case As100201PanelCommandKind.Done: return Force ? "完了（判定が未合格のまま）" : "完了";
                 case As100201PanelCommandKind.Undo: return "取消";
                 case As100201PanelCommandKind.Phase: return PhaseDisplayName(PhaseButton);
                 case As100201PanelCommandKind.Valve: return "再調整";   // 2026-12-03 「バルブを動かす」から(Tab5 のボタン名に合わせた)
@@ -228,6 +233,11 @@ internal readonly record struct As100201PanelCommand(
         if (simple is As100201PanelCommandKind kind)
         {
             result = new(line, kind, null, "", "") { PhaseButton = "" };
+            return true;
+        }
+        if (line == "DONE:FORCE")
+        {
+            result = new(line, As100201PanelCommandKind.Done, null, "", "") { PhaseButton = "", Force = true };   // 版 23
             return true;
         }
         if (line.StartsWith("PHASE:", StringComparison.Ordinal))

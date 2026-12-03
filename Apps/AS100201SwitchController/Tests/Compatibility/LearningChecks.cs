@@ -17,6 +17,7 @@ internal static class LearningChecks
         NozzleFlowChecks();
         JudgeChecks();
         MaxFlowChecks();
+        JudgeGateChecks();
         WriteFailureChecks();
         PressedRowChecks();
         NextStepChecks();
@@ -45,11 +46,11 @@ internal static class LearningChecks
         link.LineSent += sent.Add;
 
         // 並べる行は全部パネルの行として読め、重複がない(版 11: 発振器 6・バルブを動かす・着磁 1・減磁 4(しっかり・ちょんちょん 3)・ノズル 8・測り直す・
-        // スペーサー 4・完了・取消・測定停止・判定(版 13)・最大流量の確認(版 14)・一時停止(版 18)・手順外の手直し 2(版 19))。
+        // スペーサー 4・完了・取消・測定停止・判定(版 13)・最大流量の確認(版 14)・一時停止(版 18)・手順外の手直し 2(版 19)・それでも完了する(版 23))。
         var lines = As100201VirtualPanelLink.AllCommands.Select(c => c.Line).ToList();
-        Check(lines.Count == 38 && lines.Distinct().Count() == 38 && lines.Contains("PAUSE") && lines.Contains("ACT:REWORK:START") && lines.Contains("ACT:REWORK:DONE") && lines.Contains("ACT:NOZZLE:P:FAIL") && lines.Contains("ACT:DEMAG:TAP:FAIL") && lines.Contains("JUDGE") && lines.Contains("ACT:MAXFLOW:DONE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:0.450:NA:NA") &&
+        Check(lines.Count == 39 && lines.Distinct().Count() == 39 && lines.Contains("PAUSE") && lines.Contains("ACT:REWORK:START") && lines.Contains("ACT:REWORK:DONE") && lines.Contains("ACT:NOZZLE:P:FAIL") && lines.Contains("ACT:DEMAG:TAP:FAIL") && lines.Contains("JUDGE") && lines.Contains("ACT:MAXFLOW:DONE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:0.450:NA:NA") &&
             lines[0] == "PHASE:PC1" && lines.Contains("VALVE") && lines.Contains("REMEASURE") &&
-            lines[^6] == "DONE" && lines[^5] == "UNDO" && lines[^4] == "STOP" && lines[^3] == "JUDGE" && lines[^2] == "ACT:MAXFLOW:DONE" && lines[^1] == "PAUSE", "virtual panel command list");
+            lines[^7] == "DONE" && lines[^6] == "DONE:FORCE" && lines[^5] == "UNDO" && lines[^4] == "STOP" && lines[^3] == "JUDGE" && lines[^2] == "ACT:MAXFLOW:DONE" && lines[^1] == "PAUSE", "virtual panel command list");
         Check(!link.Press("ACT:MAG") && received.Count == 0, "pressed before connection");
 
         await panel.VerifyAsync();
@@ -236,7 +237,9 @@ internal static class LearningChecks
         // 版 20(2026-12-03、スペーサーの表示との差を戻した。ACT:SPACER が 7 つに)。版 19 までのスケッチは書き込み直しを求める。
         // 版 21(2026-12-03、最大流量の確認を位相2 の 2 つに。MAXFLOWLIVE:)。版 20 までのスケッチは書き込み直しを求める。
         // 版 22(2026-12-03、外したスペーサーの表示との差。ACT:SPACER が 8 つに)。版 21 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:22") is null, "panel version 22 rejected");
+        // 版 23(2026-12-03、完了は判定が合格になってから。JUDGEOK: と DONE:FORCE)。版 22 までのスケッチは書き込み直しを求める。
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:23") is null, "panel version 23 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:22")?.Contains("版 22") == true, "panel version 22 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:21")?.Contains("版 21") == true, "panel version 21 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:20")?.Contains("版 20") == true, "panel version 20 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:19")?.Contains("版 19") == true, "panel version 19 accepted");
@@ -513,19 +516,111 @@ internal static class LearningChecks
         var (s2, _, _, _, _) = NewSession(new DateTime(2026, 12, 1, 16, 10, 0), []);
         s2.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
         s2.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK"));
-        Check(s2.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE" && s2.SerialNumber is null && s2.JudgeRefusal(true) == As100201LearningSession.NakNoSerial,
+        Check(s2.HandleCommand(As100201PanelCommand.Parse("DONE:FORCE")) == "ACK:DONE:FORCE" && s2.SerialNumber is null && s2.JudgeRefusal(true) == As100201LearningSession.NakNoSerial,
             "judge refused without serial");
         Pass("judge button (v13): JUDGE line; rise = 6 points before the threshold (PC up, CR down), rated = flow at +-30 mA (both passes), DC average, " +
             "not measured / not reached / no flow / after a jump; panel line and ledger note; judge row (kind 判定) keeps counts and undo target, reads back; refusals");
     }
 
     // 3f. 最大流量の確認(画面②、版 14、2026-12-01 人の要望と決定)と、止めた測定の判定(版 14 の直し)
+    // 版 23(2026-12-03、人の提案と選択): 完了は判定が合格になってから。最後の調整操作のあとの判定を合わせ、4 項目〇で完了できる。
+    // そろっていなければ DONE は断り、DONE:FORCE(確認の画面の「それでも完了する」)は備考に残して完了する。
+    private static void JudgeGateChecks()
+    {
+        var settings = new As100201JudgeSettings();
+        As100201JudgeItem O(string text) => new(As100201JudgeMark.Pass, text);
+        As100201JudgeItem X(string text) => new(As100201JudgeMark.Fail, text);
+        As100201JudgeItem N() => new(As100201JudgeMark.None, As100201Judgement.NotMeasured);
+        // SN161 の 16:16 の 2 回(PC 立ち上がり ×)と、立ち上がりだけ・定格だけの判定。
+        var ratedOnly = new As100201JudgeResult(N(), O("3.95 / 4.00 L/min"), N(), O("4.88 / 4.89 L/min"), settings);
+        var riseOnly = new As100201JudgeResult(O("3.70 mA"), N(), O("10.40 mA"), N(), settings);
+        var pcRiseFail = new As100201JudgeResult(X("2.90 mA"), O("3.71 / 3.75 L/min"), O("9.71 mA"), O("5.03 / 5.08 L/min"), settings);
+
+        // 読み取りと合わせ方。
+        Check(As100201PanelCommand.TryParse("DONE:FORCE", out var force) && force is { Kind: As100201PanelCommandKind.Done, Force: true } &&
+            force.DisplayName == "完了（判定が未合格のまま）" && !As100201PanelCommand.Parse("DONE").Force, "DONE:FORCE parse");
+        var t = As100201JudgeTally.None;
+        Check(!t.Passed && t.PanelLine() == "JUDGEOK:0:PC 立ち上がり ―、PC 定格 ―、CR 立ち上がり ―、CR 定格 ―", "empty tally: " + t.PanelLine());
+        t = t.Merge(ratedOnly);
+        Check(!t.Passed && t.MissingText == "PC 立ち上がり ―、CR 立ち上がり ―" && t.Summary == "PC 立ち上がり ―・定格 〇、CR 立ち上がり ―・定格 〇", "rated only: " + t.Summary);
+        t = t.Merge(riseOnly);
+        Check(t.Passed && t.MissingText == "" && t.PanelLine() == "JUDGEOK:1:", "rise + rated combine: " + t.PanelLine());
+        t = t.Merge(pcRiseFail);
+        Check(!t.Passed && t.PanelLine() == "JUDGEOK:0:PC 立ち上がり 2.90 mA ×", "later fail overrides: " + t.PanelLine());
+        t = t.Merge(riseOnly);
+        Check(t.Passed, "later pass overrides the fail");
+
+        // 台帳と完了。判定がないと DONE は断る(行なし)。
+        var (s, ledger, _, logs, _) = NewSession(new DateTime(2026, 12, 3, 17, 0, 0), []);
+        Check(s.JudgeOkLine() == "JUDGEOK:0:PC 立ち上がり ―、PC 定格 ―、CR 立ち上がり ―、CR 定格 ―", "no judge yet");
+        int rows = ledger.Rows.Count;
+        Check(s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "NAK:判定が合格になっていません（PC 立ち上がり ―、PC 定格 ―、CR 立ち上がり ―、CR 定格 ―）" &&
+            ledger.Rows.Count == rows && !s.Completed, "done refused without judge");
+        void Measure(As100201LearningSession session, string side)
+        {
+            session.MeasurementStopped(side, side, "0", As100201LearningSession.StopByJudge);
+            session.MeasurementCompleted(side, side, "0");
+        }
+        Measure(s, "PC2+CR2");
+        Check(s.RecordJudgement(s.LastSavedXdtPath!, ratedOnly) && ledger.Rows[^1].Kind == As100201LedgerEventKind.Judge && !s.Judged.Passed &&
+            logs[^1] == "完了の判定：PC 立ち上がり ―・定格 〇、CR 立ち上がり ―・定格 〇（あと PC 立ち上がり ―、CR 立ち上がり ―）", "judge logged: " + logs[^1]);
+        Measure(s, "PC3+CR3");
+        Check(s.RecordJudgement(s.LastSavedXdtPath!, riseOnly) && s.Judged.Passed && s.JudgeOkLine() == "JUDGEOK:1:" && logs[^1].Contains("完了できます"), "two judges pass");
+        // 測定の取消: その測定で出た判定が消える(前の判定に戻る)。
+        Check(s.HandleCommand(As100201PanelCommand.Parse("UNDO")) == "ACK:UNDO" && !s.Judged.Passed && s.Judged.PcRated is not null && s.Judged.PcRise is null, "undo measurement drops its judge");
+        Measure(s, "PC3+CR3");
+        s.RecordJudgement(s.LastSavedXdtPath!, riseOnly);
+        // 見ただけ・確認したは判定を消さない。
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK")) == "ACK:ACT:NOZZLE:P:CHECK" && s.Judged.Passed, "nozzle check keeps judge");
+        Measure(s, "PC2+CR2");
+        Check(s.RecordMaxFlowCheck(s.LastSavedXdtPath!, "x") is null && s.Judged.Passed, "max flow check keeps judge");
+        // 調整の操作で消え、取り消せば戻る。
+        foreach (string line in new[] { "ACT:MAG", "ACT:DEMAG:FULL", "ACT:SPACER:P:UP:0.450:0.460:0:NA", "ACT:NOZZLE:R:START", "ACT:DEMAG:TAP:START", "ACT:REWORK:START" })
+        {
+            Check(s.HandleCommand(As100201PanelCommand.Parse(line)) == "ACK:" + line && !s.Judged.Passed && s.Judged == As100201JudgeTally.None &&
+                s.JudgeOkLine().StartsWith("JUDGEOK:0:", StringComparison.Ordinal), "operation clears judge: " + line);
+            Check(s.HandleCommand(As100201PanelCommand.Parse("UNDO")) == "ACK:UNDO" && s.Judged.Passed, "undo restores judge: " + line);
+        }
+        // ノズルの「戻る」: 合わせ始めのあと測っていなければ判定を戻す。測っていれば、そのあとの判定のまま。
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:START"));
+        Check(!s.Judged.Passed && s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CANCEL")) == "ACK:ACT:NOZZLE:R:CANCEL" && s.Judged.Passed, "nozzle back restores judge");
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:START"));
+        Measure(s, "CR3");
+        s.RecordJudgement(s.LastSavedXdtPath!, ratedOnly);
+        Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CANCEL")) == "ACK:ACT:NOZZLE:R:CANCEL" && !s.Judged.Passed && s.Judged.PcRated is not null, "nozzle back after measuring keeps later judge");
+        // 合わせ終えて判定し直すと完了できる。完了の行に「判定 合格」。
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:START"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:DONE"));
+        Check(s.Judged == As100201JudgeTally.None, "aligned clears judge");
+        Measure(s, "PC2+CR2");
+        s.RecordJudgement(s.LastSavedXdtPath!, pcRiseFail);
+        Check(s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "NAK:判定が合格になっていません（PC 立ち上がり 2.90 mA ×）", "done refused with a fail");
+        Measure(s, "PC3+CR3");
+        s.RecordJudgement(s.LastSavedXdtPath!, riseOnly);
+        Check(s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE" && ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Done } &&
+            ledger.Rows[^1].Note.EndsWith("、判定 合格", StringComparison.Ordinal) && s.Judged == As100201JudgeTally.None, "done after pass: " + ledger.Rows[^1].Note);
+        // 番号を決め直す(続き)と消える。それでも完了するは未合格の項目を備考に残す。
+        Check(s.SelectSerial("SN001", s.FindSerial("SN001")) && s.Judged == As100201JudgeTally.None, "serial select clears judge");
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:MAG"));   // 完了の取消
+        Measure(s, "PC2+CR2");
+        s.RecordJudgement(s.LastSavedXdtPath!, pcRiseFail);
+        Check(s.HandleCommand(As100201PanelCommand.Parse("DONE:FORCE")) == "ACK:DONE:FORCE" &&
+            ledger.Rows[^1].Note.Contains("判定が未合格のまま完了（PC 立ち上がり 2.90 mA ×）") && s.SerialNumber is null && s.JudgeOkLine().StartsWith("JUDGEOK:0:", StringComparison.Ordinal),
+            "forced done: " + ledger.Rows[^1].Note);
+        // 手直し中は今までどおり断る(確認の画面も出さない)。
+        var (r, _, _, _, _) = NewSession(new DateTime(2026, 12, 3, 17, 30, 0), []);
+        r.HandleCommand(As100201PanelCommand.Parse("ACT:REWORK:START"));
+        Check(r.HandleCommand(As100201PanelCommand.Parse("DONE:FORCE")) == "NAK:" + As100201LearningSession.NakReworkingDone, "forced done refused while reworking");
+        Pass("judge gate (v23): DONE:FORCE parse, tally merges judges per item (later value wins, ― keeps), JUDGEOK line, DONE refused until 4 items pass, " +
+            "operations clear (check / max flow keep), undo of operation / measurement / nozzle back restores, serial select and done clear, forced done noted");
+    }
+
     private static void MaxFlowChecks()
     {
         Check(As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE", out var c) && c.Kind == As100201PanelCommandKind.MaxFlowCheck &&
             c.Operation == As100201Operation.MaxFlow && c.DisplayName == "最大流量を確認した" &&
             !As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE:MOVED", out _) && !As100201PanelCommand.TryParse("ACT:MAXFLOW:START", out _), "MAXFLOW line");
-        Check(As100201PanelProtocol.PanelVersion == 22 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 22");
+        Check(As100201PanelProtocol.PanelVersion == 23 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 23");
 
         // 高い・合う・低い: 判定と同じ模擬の波形(PC +30 mA で 3.90、CR -30 mA で 5.13〜5.14 L/min)。
         var current = new List<double>();
@@ -604,7 +699,7 @@ internal static class LearningChecks
         s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK"));
         s.MeasurementStopped("PC", "PC", "350", As100201LearningSession.StopByPanelStop);
         s.MeasurementCompleted("PC", "PC", "350");
-        Check(s.RecordMaxFlowCheck(s.LastSavedXdtPath!, pcOnly.LedgerNote()) is null && s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE" &&
+        Check(s.RecordMaxFlowCheck(s.LastSavedXdtPath!, pcOnly.LedgerNote()) is null && s.HandleCommand(As100201PanelCommand.Parse("DONE:FORCE")) == "ACK:DONE:FORCE" &&
             !s.MaxFlowChecked && s.MaxFlowCheckLine() == "MAXFLOWCHECK:0", "done resets max flow");
         Check(s.RecordMaxFlowCheck(saved, "x")!.StartsWith("NAK:", StringComparison.Ordinal), "max flow refused without serial");
         // 判定: 測定停止で止めた測定は、直前の記録のままなら測っていなくても読める(人の要望)。判定の行のあとでも読める。
@@ -708,7 +803,7 @@ internal static class LearningChecks
         var mag = As100201PanelCommand.Parse("ACT:MAG");
         // 版 6 でノズルは合わせ始め・合わせた(NozzleFlowChecks)になったので、ここでは減磁を使う。
         var nozzle = As100201PanelCommand.Parse("ACT:DEMAG:FULL");
-        var done = As100201PanelCommand.Parse("DONE");
+        var done = As100201PanelCommand.Parse("DONE:FORCE");
         var undo = As100201PanelCommand.Parse("UNDO");
 
         // 起動直後に操作: 「直前の測定なし」。測定: sw4 で止めて行、停止に戻ってから xdt。
@@ -732,7 +827,8 @@ internal static class LearningChecks
 
         // 完了: 件数を備考に。番号は空になり(2026-11-26)、入れるまで操作・完了・取消は NAK(行なし)。
         int before = ledger.Rows.Count;
-        Check(s.HandleCommand(done) == "ACK:DONE" && ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Done, SerialNumber: "SN001", Note: "この個体の測定 3 回・操作 3 回" } &&
+        // 版 23: 判定していないので「それでも完了する」(DONE:FORCE)。備考に未合格の項目。
+        Check(s.HandleCommand(done) == "ACK:DONE:FORCE" && ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Done, SerialNumber: "SN001", Note: "この個体の測定 3 回・操作 3 回、判定が未合格のまま完了（PC 立ち上がり ―、PC 定格 ―、CR 立ち上がり ―、CR 定格 ―）" } &&
             s.Completed && s.SerialNumber is null && s.StateText.Contains("シリアル番号を入れてください"), "done row clears the serial");
         Check(s.HandleCommand(mag) == "NAK:" + As100201LearningSession.NakNoSerial && s.HandleCommand(done).StartsWith("NAK:") && s.HandleCommand(undo).StartsWith("NAK:") &&
             s.HandleCommand(As100201PanelCommand.Parse("PHASE:PC1")) == "ACK:PHASE:PC1" && s.HandleCommand(As100201PanelCommand.Parse("VALVE")) == "ACK:VALVE" &&
@@ -779,7 +875,7 @@ internal static class LearningChecks
         s.MeasurementCompleted("CR", "CR", "140");
         s.WaveformRestarted("PC", "0", null, null);
         Check(s.UndoTarget is { IsMeasurement: true } && s.HandleCommand(undo) == "ACK:UNDO" && ledger.Rows[^1].File == @"SN001\20261109_090016_SN001_CR.xdt", "pressed row changed the undo target");
-        Check(s.HandleCommand(done) == "ACK:DONE" && s.SerialNumber is null && As100201PanelProtocol.Last(s.UndoTarget) == "LAST:", "done 2");
+        Check(s.HandleCommand(done) == "ACK:DONE:FORCE" && s.SerialNumber is null && As100201PanelProtocol.Last(s.UndoTarget) == "LAST:", "done 2");
         // 台帳からの数え直し: 取消は直前の操作・測定を消す(ファイル列のあるのが測定の取消)。番号の行・押した行は数えない。
         Check(s.FindSerial("SN001") is { MeasurementCount: 3, OperationCount: 4, Completed: true, LastIsMeasurement: false }, "history with undo rows");
         Check(As100201LearningSession.BuildHistory(new[]
@@ -875,8 +971,8 @@ internal static class LearningChecks
         int rows = ledger.Rows.Count;
         Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CANCEL")) == "ACK:ACT:NOZZLE:P:CANCEL" && ledger.Rows.Count == rows, "back without start wrote a row");
         Check(s.HandleCommand(startP) == "ACK:ACT:NOZZLE:P:START" && s.OperationCount == 7, "counts before done: " + s.OperationCount);
-        Check(s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE" &&
-            ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Done } && ledger.Rows[^1].Note == "この個体の測定 3 回・操作 7 回、ノズル P の合わせた なし", "done while aligning: " + ledger.Rows[^1].Note);
+        Check(s.HandleCommand(As100201PanelCommand.Parse("DONE:FORCE")) == "ACK:DONE:FORCE" &&
+            ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Done } && ledger.Rows[^1].Note == "この個体の測定 3 回・操作 7 回、判定が未合格のまま完了（PC 立ち上がり ―、PC 定格 ―、CR 立ち上がり ―、CR 定格 ―）、ノズル P の合わせた なし", "done while aligning: " + ledger.Rows[^1].Note);
         // 台帳からの数え直し(合わせ始め・合わせたはどちらも操作の行、戻るは操作の取消)と、続きにしたら合わせている状態は残らない。
         var history = s.FindSerial("SN001");
         Check(history is { MeasurementCount: 3, OperationCount: 7, Completed: true }, "history with nozzle rows");
@@ -915,7 +1011,7 @@ internal static class LearningChecks
         Check(s.SelectSerial("SN001", s.FindSerial("SN001")) && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "gate: same serial again");
         s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
         s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK"));
-        Check(s.NozzleChecksDone && s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "gate: done");
+        Check(s.NozzleChecksDone && s.HandleCommand(As100201PanelCommand.Parse("DONE:FORCE")) == "ACK:DONE:FORCE" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "gate: done");
         Check(s.SelectSerial("SN002", null) && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "gate: next serial");
         // 2026-12-02: ①の途中(P 側だけ確かめた)で減磁しても、①を最初からにする。取り消せば P 側済みに戻る。ちょんちょんは合わせ始め・戻るでは戻さない。
         // (版 16 から①に減磁のボタンは無く、ノズルの「合わせられない」→ 操作の画面から減磁する。PC の動きは同じ)
@@ -1013,7 +1109,7 @@ internal static class LearningChecks
         Check(s.HandleCommand(undo) == "ACK:UNDO" && s.NozzleCheckLine() == "NOZZLECHECK:0:0", "undo check after demag");
         // 合わせている途中で完了: 備考に「減磁 の合わせた なし」。
         s.HandleCommand(As100201PanelCommand.Parse("ACT:DEMAG:TAP:START"));
-        Check(s.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE" && ledger.Rows[^1].Note.Contains("減磁 の合わせた なし") && !s.AligningTap,
+        Check(s.HandleCommand(As100201PanelCommand.Parse("DONE:FORCE")) == "ACK:DONE:FORCE" && ledger.Rows[^1].Note.Contains("減磁 の合わせた なし") && !s.AligningTap,
             "done while tapping: " + ledger.Rows[^1].Note);
         Pass("tap demag (v11): START / DONE / CANCEL rows (degree ちょんちょん), measurements inside the work, DONE and FULL reset the nozzle checks (undo restores, GOTO:DEMAG:TAP), MAG / spacer also reset (2026-12-01 pm), nozzle does not, done while tapping noted, FAIL (v17) resets like DONE and undo reopens");
         PauseChecks();
@@ -1039,7 +1135,7 @@ internal static class LearningChecks
         Check(s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:DONE")) == "ACK:ACT:NOZZLE:P:DONE" && s.AligningNozzleSide is null && s.NozzleChecksDone,
             "aligned after pause");
         var (n, nLedger, _, _, _) = NewSession(new DateTime(2026, 12, 2, 11, 10, 0), []);
-        Check(n.HandleCommand(As100201PanelCommand.Parse("DONE")) == "ACK:DONE", "pause test: done");
+        Check(n.HandleCommand(As100201PanelCommand.Parse("DONE:FORCE")) == "ACK:DONE:FORCE", "pause test: done");
         int nRows = nLedger.Rows.Count;
         Check(n.SerialNumber is null && n.HandleCommand(pause) == "ACK:PAUSE" && nLedger.Rows.Count == nRows, "pause accepted without serial");
         Pass("pause (v18): PAUSE is ACK only (no row, also without serial), the stopped measurement has trigger 一時停止, aligning and nozzle checks are kept");
@@ -1260,7 +1356,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:22";
+        public string HelloReply = "AS100201_PANEL_READY:23";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -1337,7 +1433,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:22";
+        link.HelloReply = "AS100201_PANEL_READY:23";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }

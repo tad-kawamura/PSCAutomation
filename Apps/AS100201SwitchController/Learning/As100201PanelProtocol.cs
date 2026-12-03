@@ -55,7 +55,11 @@ internal sealed class As100201PanelProtocol : IDisposable
     //   「確認した」を押せなくする。「確認した」の結果(MAXFLOW:)は、この測定中に読んだ値。
     // 版 22(2026-12-03、人の指摘と選択): 外す(外した)スペーサーにも表示との差のページ。向き → 外す厚さ → 外す差 → 入れる厚さ → 入れる差
     //   (ACT:SPACER:<側>:<向き>:<入れた厚さ>:<外した厚さ>:<入れた差>:<外した差>。外した差は台帳の新しい列「外した厚さの差」)。
-    public const int PanelVersion = 22;
+    // 版 23(2026-12-03、人の提案と選択): 完了は判定が合格になってから。PC は最後の調整操作のあとの判定を合わせ、
+    //   JUDGEOK:<0|1>:<そろっていない項目の文>(As100201JudgeTally.PanelLine)で知らせる。Tab5 は 0 のあいだ完了ボタンに「判定 未」を出し、
+    //   押すと確認の画面。「それでも完了する」は DONE:FORCE。PC は 0 のときの DONE を断る。
+    //   「バルブを動かす」→「再調整」の改名とスペーサーの厚さの絞り込み(Tab5 の画面だけ)もこの版で入れる。
+    public const int PanelVersion = 23;
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null

@@ -107,6 +107,8 @@ internal sealed partial class MainForm : Form
         if (_panel.TrySend(live)) _lastMaxFlowLiveLine = live;
         // 手順外の手直しの途中か(版 19)。同じ時に送る。
         _panel.TrySend(_learning.ReworkLine());
+        // 完了の前の判定が合格か(版 23)。同じ時に送る。
+        _panel.TrySend(_learning.JudgeOkLine());
     }
 
     // 接続確認(版 6 からは Arduino を探さないので、ほかの確認と重ならない)。失敗理由を返す。
@@ -417,7 +419,9 @@ internal sealed partial class MainForm : Form
             {
                 var result = await Task.Run(() => As100201Judgement.JudgeXdt(path, segments, JudgeSettings), cancel);
                 AppendLog($"判定（{As100201LearningSession.LedgerFileText(path)}）：{result.LedgerNote()}");
-                learning.RecordJudgement(path, result.LedgerNote());
+                learning.RecordJudgement(path, result);
+                // 版 23: 完了の前の判定(合わせたもの)を先に知らせ、そのあと結果の画面を出す。
+                _panel?.TrySend(learning.JudgeOkLine());
                 _panel?.TrySend(result.PanelLine());
             });
 

@@ -121,6 +121,7 @@ internal sealed class As100201VirtualPanelLink : IAs100201SerialLink
                 lines.Add($"ACT:SPACER:{side}:{direction}:{As100201SpacerCatalog.DefaultThickness}:{As100201SpacerCatalog.DefaultThickness}:{As100201PanelCommand.NotMeasured}:{As100201PanelCommand.NotMeasured}");
         lines.AddRange(["ACT:REWORK:START", "ACT:REWORK:DONE"]);   // 版 19(手順外の手直し)
         lines.Add("DONE");
+        lines.Add("DONE:FORCE");   // 版 23(判定が未合格のまま完了)
         lines.Add("UNDO");
         lines.Add("STOP");
         lines.Add("JUDGE");   // 版 13

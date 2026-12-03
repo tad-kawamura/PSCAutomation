@@ -76,6 +76,38 @@ internal sealed record As100201JudgeResult(As100201JudgeItem PcRise, As100201Jud
     public bool Empty => new[] { PcRise, PcRated, CrRise, CrRated }.All(i => i.Mark == As100201JudgeMark.None);
 }
 
+// 完了の前の判定(版 23、2026-12-03 人の提案と選択。SPEC_調整操作の記録.md「版 23 の変更」)。
+// 最後の調整操作のあとの判定を項目ごとに合わせる。同じ項目をもう一度判定したらその値に置き換え(〇のあとに×なら×)、
+// 「―」(測っていない・届いていない・流量なし)の項目は前の値のまま。まだ判定していない項目は null。4 項目すべて〇で合格。
+internal sealed record As100201JudgeTally(As100201JudgeItem? PcRise, As100201JudgeItem? PcRated, As100201JudgeItem? CrRise, As100201JudgeItem? CrRated)
+{
+    public const string PanelPrefix = "JUDGEOK:";
+    public static readonly As100201JudgeTally None = new(null, null, null, null);
+
+    public As100201JudgeTally Merge(As100201JudgeResult result) =>
+        new(Pick(PcRise, result.PcRise), Pick(PcRated, result.PcRated), Pick(CrRise, result.CrRise), Pick(CrRated, result.CrRated));
+
+    private static As100201JudgeItem? Pick(As100201JudgeItem? before, As100201JudgeItem next) =>
+        next.Mark == As100201JudgeMark.None ? before : next;
+
+    private IEnumerable<(string Name, As100201JudgeItem? Item)> Items =>
+        [("PC 立ち上がり", PcRise), ("PC 定格", PcRated), ("CR 立ち上がり", CrRise), ("CR 定格", CrRated)];
+
+    public bool Passed => Items.All(i => i.Item?.Mark == As100201JudgeMark.Pass);
+
+    // そろっていない項目(例「PC 立ち上がり 3.40 mA ×、CR 定格 ―」)。合格なら空。
+    public string MissingText => string.Join("、", Items.Where(i => i.Item?.Mark != As100201JudgeMark.Pass)
+        .Select(i => i.Item is null ? $"{i.Name} ―" : $"{i.Name} {i.Item.Text} {i.Item.MarkText}"));
+
+    // ログに出す合わせた結果(例「PC 立ち上がり 〇・定格 〇、CR 立ち上がり ―・定格 ×」)。
+    public string Summary =>
+        $"PC 立ち上がり {Mark(PcRise)}・定格 {Mark(PcRated)}、CR 立ち上がり {Mark(CrRise)}・定格 {Mark(CrRated)}";
+    private static string Mark(As100201JudgeItem? item) => item?.MarkText ?? "―";
+
+    // Tab5 へ送る行(版 23)。JUDGEOK:<0|1>:<そろっていない項目の文>。
+    public string PanelLine() => PanelPrefix + (Passed ? "1" : "0") + ":" + As100201JudgeResult.Clean(MissingText);
+}
+
 // 最大流量の確認(画面②、版 14、2026-12-01 人の要望と決定。SPEC_調整操作の記録.md「版 14 の変更」)の「合う」の範囲。
 // **暫定**(人の決定)。調整を重ねて見直すので、変わったらここを直す。±30 mA の流量の読み方は判定(As100201JudgeSettings)と同じ。
 internal sealed record As100201MaxFlowSettings

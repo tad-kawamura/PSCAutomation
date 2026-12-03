@@ -176,8 +176,15 @@
 //     警告の「外す厚さから選び直す」は外す厚さのページへ(外す差も選び直す)
 //   - PC は外した差を台帳の新しい列「外した厚さの差」に書く(入れた差は今までどおり「程度」)
 //
+// 版 23(2026-12-03、人の提案と選択。SPEC_調整操作の記録.md「版 23 の変更」): 完了は判定が合格になってから
+//   - PC は最後の調整操作のあとの判定を合わせ、4 項目(PC・CR × 立ち上がり・定格)がすべて〇かを JUDGEOK:<0|1>:<そろっていない項目> で知らせる
+//   - 0 のあいだ、1 画面目の完了ボタンは「完了」の下に「判定 未」。押すと確認の画面(DONE_CONFIRM)で、そろっていない項目を出す。
+//     「それでも完了する」は DONE:FORCE を送る(PC は台帳の完了の行の備考に残す)。「戻る」は何も送らず 1 画面目へ
+//   - 1 のときは今までどおり DONE。手直し中は今までどおり完了を押せない
+//   - 「バルブを動かす」→「再調整」の改名とスペーサーの厚さの絞り込み(どちらも 2026-12-03、画面だけ)もこの版で書き込む
+//
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
-//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:22 を返す(この道が今の道になる)
+//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:23 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
@@ -201,6 +208,8 @@
 //               読めたときと、NOZZLECHECK: と同じ時に届く
 //   PC → パネル  REWORK:<0|1>  手順外の手直しの途中か(版 19)。NOZZLECHECK: と同じ時に届く
 //   パネル → PC  ACT:REWORK:START|DONE(版 19。手順外の手直しを始める・終えた)
+//   PC → パネル  JUDGEOK:<0|1>:<そろっていない項目の文>  完了の前の判定が合格か(版 23)。NOZZLECHECK: と同じ時と、判定のあとに届く
+//   パネル → PC  DONE:FORCE(版 23。判定が合格になっていないまま完了する)
 //   PC → パネル  JUDGE:<…>(版 13)/ MAXFLOW:<…>(版 14)  判定・最大流量の確認の結果
 //   パネル → PC  JUDGE(版 13)/ ACT:MAXFLOW:DONE(版 14)
 //   Arduino 向けの AS100201_PING や知らない行は無視する。
@@ -218,7 +227,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:22";  // 版 22。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:23";  // 版 23。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -305,7 +314,8 @@ uint16_t C_BG, C_HEADER, C_TEXT, C_SUBTEXT, C_OP, C_DONE, C_UNDO, C_BACK, C_SELE
 // 版 15: SPACER_DIFF(表示との差)をなくした。SPACER_PICK は外した厚さ・入れた厚さの 2 ページに使う(spacerPickRemoved)。
 // 版 20: SPACER_DIFF(入れた厚さの表示との差)を戻した。入れた厚さのページのあとに出す。
 // 2026-12-03: SPACER_WARN(向きと厚さが合わないときの警告。入れた厚さのページと差のページの間に出す)を足した。
-enum Screen : uint8_t { HOME, OPS, DEMAG, NOZZLE, TAP, SPACER, SPACER_PICK, SPACER_DIFF, SPACER_WARN, UNDO_CONFIRM, RESULT, FLOW_RESULT };
+// 版 23: DONE_CONFIRM(判定が合格になっていないときの完了の確認)を足した。
+enum Screen : uint8_t { HOME, OPS, DEMAG, NOZZLE, TAP, SPACER, SPACER_PICK, SPACER_DIFF, SPACER_WARN, UNDO_CONFIRM, RESULT, FLOW_RESULT, DONE_CONFIRM };
 
 enum ButtonId : uint8_t {
   B_NONE, B_MAG, B_DEMAG, B_NOZ_P, B_NOZ_R, B_SPC_P, B_SPC_R, B_DONE, B_UNDO,
@@ -313,7 +323,8 @@ enum ButtonId : uint8_t {
   B_TAB, B_THICK, B_DIFF, B_NOT_MEASURED, B_MOVED,
   B_PHASE, B_VALVE, B_STOP, B_ALIGNED, B_REMEASURE, B_CHECKED, B_FAILED, B_TAP_DONE, B_TAP_FAILED, B_DC,
   B_JUDGE, B_CLOSE, B_FLOW_DONE, B_PAUSE, B_REWORK_START, B_REWORK_DONE,
-  B_SPC_FLIP, B_SPC_REPICK_REMOVED, B_SPC_REPICK_INSERTED   // 向きと厚さが合わないときの警告の画面(2026-12-03)
+  B_SPC_FLIP, B_SPC_REPICK_REMOVED, B_SPC_REPICK_INSERTED,  // 向きと厚さが合わないときの警告の画面(2026-12-03)
+  B_FORCE_DONE   // 完了の確認の画面の「それでも完了する」(版 23)
 };
 
 // 発振器のボタン(版 6)。PHASE:<名前> で送る。位相の値は PC が STATE: で知らせる(PC の画面の位相の欄)。
@@ -414,6 +425,9 @@ String judgeRanges[2];
 bool maxFlowChecked = false;
 // 版 19: 今の番号が手順外の手直しの途中か(PC が REWORK: で知らせる。届くまでは手直し中でない)。
 bool reworking = false;
+// 版 23: 完了の前の判定が合格か(PC が JUDGEOK: で知らせる。届くまでは合格でない)と、そろっていない項目の文(「、」区切り)。
+bool judgeOk = false;
+String judgeMissing;
 // 版 14: PC から届いた最大流量の確認の結果。0 PC・1 CR。印は 'H' 高い / 'M' 合う / 'L' 低い / 'N' 読めなかった。
 char flowLevels[2] = {'N', 'N'};
 String flowTexts[2];
@@ -458,6 +472,7 @@ String describe(const String& line) {
   if (line.startsWith("ACT:") && line.endsWith(MOVED_SUFFIX))
     return describe(line.substring(0, line.length() - strlen(MOVED_SUFFIX))) + "・測定中に動かした";
   if (line == "DONE") return "完了";
+  if (line == "DONE:FORCE") return "完了（判定が未合格のまま）";   // 版 23
   if (line == "UNDO") return "取消";
   if (line == "ACT:MAG") return "着磁";
   if (line == "ACT:DEMAG:FULL") return "減磁（しっかり）";
@@ -825,6 +840,16 @@ void handleLine(Path from, const String& line) {
     if (now == reworking) return;
     reworking = now;
     dirty = true;
+    return;
+  }
+  if (line.startsWith("JUDGEOK:") && line.length() >= 10 && line.charAt(9) == ':') {
+    // 完了の前の判定が合格か(版 23)。JUDGEOK:<0|1>:<そろっていない項目の文>。完了ボタンの文字と確認の画面に出す。
+    bool ok = line.charAt(8) == '1';
+    String missing = line.substring(10);
+    if (ok == judgeOk && missing == judgeMissing) return;
+    judgeOk = ok;
+    judgeMissing = missing;
+    if (screen == HOME || screen == DONE_CONFIRM) dirty = true;
     return;
   }
   if (line.startsWith("MAXFLOWLIVE:")) {
@@ -1289,7 +1314,8 @@ void layoutButtons() {
     addButton(GAP + valveW + GAP, y3, judgeW, ch, B_JUDGE, "判定", C_DONE);
     addButton(GAP + leftW - stopW, y3, stopW, ch, B_STOP, "測定停止", C_YES);
     int rh = (bottom - homeTop - GAP) / 2;
-    addButton(rightX, homeTop, rightW, rh, B_DONE, "完了", C_DONE);
+    // 版 23: 判定が合格になっていなければ「判定 未」を添える(押すと確認の画面)。
+    addButton(rightX, homeTop, rightW, rh, B_DONE, judgeOk ? "完了" : "完了\n（判定 未）", C_DONE);
     addButton(rightX, homeTop + rh + GAP, rightW, rh, B_UNDO, "取消", C_UNDO);
     return;
   }
@@ -1428,6 +1454,11 @@ void layoutButtons() {
     int h = 220;
     addButton(GAP, bottom - h, cw, h, B_YES, lastRecordKind == 'M' ? "はい、使わない" : "はい、取り消す", C_YES);
     addButton(GAP + cw + GAP, bottom - h, cw, h, B_NO, "いいえ", C_BACK);
+  } else if (screen == DONE_CONFIRM) {
+    // 版 23: 下の段に横長の「それでも完了する」。右の列の「戻る」は 1 画面目へ(何も送らない)。
+    // 確認の画面を開いたあとに合格がそろったら(判定の結果が遅れて届いた)、そのまま「完了する」(DONE)。
+    const int h = 150;
+    addButton(GAP, bottom - h, leftW, h, B_FORCE_DONE, judgeOk ? "完了する" : "それでも完了する", judgeOk ? C_DONE : C_YES);
   }
 }
 
@@ -1456,7 +1487,7 @@ bool buttonEnabled(const Button& b) {
   if (b.id == B_FLOW_DONE && !(flowLiveDone(0) && flowLiveDone(1))) return false;
   if (flowLiveDoneSide(b) >= 0) return false;
   // 版 19: 手順外の手直しの途中は完了を押せない(PC も断る。「手直しを終えた」が先)。
-  if (b.id == B_DONE && reworking) return false;
+  if ((b.id == B_DONE || b.id == B_FORCE_DONE) && reworking) return false;   // 版 23 の「それでも完了する」も
   return currentPath != PATH_NONE && pathAlive(currentPath) && pendingLine.length() == 0 && !pcBusy;
 }
 
@@ -1844,6 +1875,8 @@ void drawScreen() {
                           GAP, HEADER_H + GAP + 30 + 60);
   } else if (screen == SPACER_WARN) {
     drawSpacerWarning();
+  } else if (screen == DONE_CONFIRM) {
+    drawDoneConfirm();
   } else if (screen == UNDO_CONFIRM) {
     drawTitle("取消");
     M5.Display.setFont(&fonts::lgfxJapanGothicP_40);
@@ -1935,6 +1968,34 @@ bool spacerThickSelectable(int index) {
 }
 
 // 向きと厚さが合わないときの警告の画面(2026-12-03)。赤い帯に何が合わないかを大きく出し、その下に決まりを出す。
+// 完了の確認の画面(版 23)。そろっていない項目を 1 行ずつ出す(PC の JUDGEOK: の文を「、」で分ける)。
+void drawDoneConfirm() {
+  drawTitle("完了");
+  const int leftW = M5.Display.width() - GAP - 300 - GAP - GAP;
+  int y = HEADER_H + GAP + 110;
+  M5.Display.setTextDatum(middle_left);
+  if (judgeOk) {
+    M5.Display.setTextColor(C_TEXT);
+    drawFittedString("判定はそろっています", &fonts::lgfxJapanGothicP_40, 1.0f, GAP, y, leftW);
+    return;
+  }
+  M5.Display.setTextColor(C_MSG_WARN_TEXT);
+  drawFittedString("判定が合格になっていません", &fonts::lgfxJapanGothicP_40, 1.0f, GAP, y, leftW);
+  M5.Display.setTextColor(C_TEXT);
+  String rest = judgeMissing;
+  int lineY = y + 55;
+  for (int i = 0; i < 4 && rest.length() > 0; ++i) {
+    int sep = rest.indexOf("、");
+    String item = sep < 0 ? rest : rest.substring(0, sep);
+    rest = sep < 0 ? String() : rest.substring(sep + strlen("、"));
+    drawFittedString("・" + item, &fonts::lgfxJapanGothicP_32, 1.0f, GAP + 20, lineY, leftW - 20);
+    lineY += 44;
+  }
+  M5.Display.setTextColor(C_SUBTEXT);
+  drawFittedString("「それでも完了する」と、台帳の完了の行に「判定が未合格のまま完了」と残ります",
+                   &fonts::lgfxJapanGothicP_28, 1.0f, GAP, lineY + 10, leftW);
+}
+
 void drawSpacerWarning() {
   if (spacerIndex < 0 || removedIndex < 0) return;
   const int leftW = M5.Display.width() - GAP - 300 - GAP - GAP;
@@ -2074,7 +2135,12 @@ void activate(const Button& b) {
     case B_NOZ_R: side = 'R'; sendOperation("ACT:NOZZLE:R:START", NOZZLE); break;
     case B_SPC_P: screen = SPACER; side = 'P'; break;
     case B_SPC_R: screen = SPACER; side = 'R'; break;
-    case B_DONE:  sendCommand("DONE", HOME); break;
+    // 版 23: 判定が合格になっていなければ確認の画面へ(何も送らない)。「それでも完了する」は DONE:FORCE。
+    case B_DONE:
+      if (judgeOk) sendCommand("DONE", HOME);
+      else screen = DONE_CONFIRM;
+      break;
+    case B_FORCE_DONE: sendCommand(judgeOk ? "DONE" : "DONE:FORCE", HOME); break;
     // 取消の確認を開いたら、PC から今の対象が届くまで「はい」を押せなくする(古い対象を出さないため)。
     // シリアル番号が入っていない(PC が LAST:X: で知らせている)ときは確認を開かず、ほかの断りと同じく理由を出す(2026-11-27 人の指摘)。
     case B_UNDO:

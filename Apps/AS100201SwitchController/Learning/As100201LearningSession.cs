@@ -36,6 +36,10 @@ internal sealed class As100201LearningSession
     // 版 19(2026-12-02、人の相談と選択): 手順外の手直しの「始め」の行。手直し中だけ入る(「終え」で消す)。
     // 番号を「続き」で入れ直したときは、台帳でその番号の最後の手直しの行が「始め」なら、その行から手直し中を続ける。
     private As100201UndoTarget? _reworkStart;
+    // 版 23(2026-12-03、人の提案と選択): 最後の調整操作のあとの判定を合わせたもの。4 項目〇で完了できる。
+    // 操作を記録したとき(ノズルの「見ただけ」と最大流量の「確認した」を除く)・番号を決めたとき・完了で消す。
+    // 取り消したら、取り消した記録の前に戻す(As100201UndoTarget.JudgedBefore)。
+    private As100201JudgeTally _judged = As100201JudgeTally.None;
 
     private sealed record PendingWrite(string Description, Action Write);
 
@@ -70,7 +74,9 @@ internal sealed class As100201LearningSession
     // 手直し中の測定の行の備考(版 19。学習側はこの行を使わない)。
     public const string ReworkingNote = "手直し中";
     // 手直し中に断るときの返事(版 19。Tab5 の下の帯に出る)。
-    public const string NakReworkingDone = "手直し中です（「手直しを終えた」を押してから完了してください）";
+    // 判定が合格になっていないのに DONE が届いたとき(版 23。Tab5 は確認の画面を出して DONE:FORCE を送るので、行き違いの守り)。
+    public const string NakJudgeNotPassed = "判定が合格になっていません";
+    public const string NakReworkingDone ="手直し中です（「手直しを終えた」を押してから完了してください）";
     public const string NakReworkingOperation = "手直し中です（手直しの中身は記録しません。「手直しを終えた」を押してから操作を記録してください）";
     public const string NakReworkingAlready = "手直し中です（もう始めています）";
     public const string NakReworkNotStarted = "手直しを始めていません";
@@ -135,6 +141,10 @@ internal sealed class As100201LearningSession
     public bool Reworking => SerialNumber is not null && _reworkStart is not null;
     // Tab5 へ知らせる行(REWORK:)。
     public string ReworkLine() => As100201PanelProtocol.Rework(Reworking);
+    // 今の番号の完了の前の判定(版 23)。番号が無いときは何も判定していない。
+    public As100201JudgeTally Judged => SerialNumber is null ? As100201JudgeTally.None : _judged;
+    // Tab5 へ知らせる行(JUDGEOK:)。
+    public string JudgeOkLine() => Judged.PanelLine();
 
     public string StateText => Blocked
         ? $"保存できず停止中：{BlockReason}"
@@ -287,6 +297,7 @@ internal sealed class As100201LearningSession
         _nozzleStart = null;
         _nozzleCheckedP = _nozzleCheckedR = null;   // 版 10: 番号を決めたら(続きでも)ノズルの確認から
         _maxFlowChecked = null;                     // 版 14: 最大流量の確認も
+        _judged = As100201JudgeTally.None;          // 版 23: 完了の前の判定も
         bool previousReworking = previous is not null && previous != serial && _reworkStart is not null;
         // 版 19: 手直しの途中で終わっていた番号の続きなら、手直し中から続ける(取り消せる記録にはしない)。
         _reworkStart = history?.ReworkStartRow is As100201LedgerRow reworkRow
@@ -396,7 +407,8 @@ internal sealed class As100201LearningSession
             Note = string.Join("、", new[] { side.Length == 0 ? "位相の出し直しなし" : "", Reworking ? ReworkingNote : "" }.Where(s => s.Length > 0))
         };
         // 版 5(2026-11-26): 直前の測定も取消で「使わない」にできる。
-        _undoable = new As100201UndoTarget(row, measurementBefore, IsMeasurement: true);
+        // 版 23: 取り消したら、この測定で出た判定も消す(測定の前の判定に戻す)。
+        _undoable = new As100201UndoTarget(row, measurementBefore, IsMeasurement: true) { JudgedBefore = _judged };
         return row;
     }
 
@@ -468,6 +480,16 @@ internal sealed class As100201LearningSession
         };
         if (!TryWrite("判定の行", row, out _)) return false;
         Log?.Invoke("判定を台帳に記録：" + note);
+        return true;
+    }
+
+    // 判定の行を書き、完了の前の判定に合わせる(版 23)。書けなければ止めて false(合わせない)。
+    public bool RecordJudgement(string xdtPath, As100201JudgeResult result)
+    {
+        if (!RecordJudgement(xdtPath, result.LedgerNote())) return false;
+        _judged = _judged.Merge(result);
+        Log?.Invoke("完了の判定：" + _judged.Summary +
+            (_judged.Passed ? "（そろいました。完了できます）" : $"（あと {_judged.MissingText}）"));
         return true;
     }
 
@@ -557,6 +579,8 @@ internal sealed class As100201LearningSession
         OperationCount--;
         // 合わせ始めのあとに測っていなければ、合わせ始めの前の状態に戻す。測っていれば直前は測定のまま。
         if (!_measuredSinceNozzleStart) _lastEventIsMeasurement = start.MeasurementBefore;
+        // 版 23: 合わせ始めで消した判定も、そのあと測っていなければ戻す(測っていれば、そのあとの判定のまま)。
+        if (!_measuredSinceNozzleStart && start.JudgedBefore is As100201JudgeTally judgedBefore) _judged = judgedBefore;
         _nozzleStart = null;
         _undoable = null;
         Log?.Invoke($"取消を記録：{start.Description} を無効にしました（{(AligningTapRow(start) ? "ちょんちょん" : "ノズル")}の画面の「戻る」）");
@@ -603,7 +627,13 @@ internal sealed class As100201LearningSession
         if (cancelsDone) Completed = false;
         OperationCount++;
         _lastEventIsMeasurement = false;
-        _undoable = new As100201UndoTarget(row, measurementBefore, IsMeasurement: false) { Label = command.NozzleStepText };
+        _undoable = new As100201UndoTarget(row, measurementBefore, IsMeasurement: false) { Label = command.NozzleStepText, JudgedBefore = _judged };
+        // 版 23: 調整したので、完了の前の判定を消す(取り消せば戻す)。ノズルの「見ただけ」と最大流量の「確認した」は部品を触らないので消さない。
+        if (command.NozzleStep != As100201NozzleStep.Checked && command.Operation != As100201Operation.MaxFlow && _judged != As100201JudgeTally.None)
+        {
+            _judged = As100201JudgeTally.None;
+            Log?.Invoke($"{command.OperationText} を記録したので、完了の前の判定を消しました（調整のあとにもう一度判定してください）。");
+        }
         if (command.NozzleStep == As100201NozzleStep.Start)
         {
             _nozzleStart = _undoable;
@@ -685,7 +715,18 @@ internal sealed class As100201LearningSession
             Log?.Invoke("完了は記録済みです（続けて押された完了は何もしません）。");
             return As100201PanelProtocol.Nak("完了は記録済みです");
         }
-        var notes = new List<string> { $"この個体の測定 {MeasurementCount} 回・操作 {OperationCount} 回" };
+        // 版 23: 判定が合格になっていなければ、DONE:FORCE(Tab5 の確認の画面の「それでも完了する」)だけ受け付ける。
+        var judged = _judged;
+        if (!judged.Passed && !command.Force)
+        {
+            Log?.Invoke($"完了：判定が合格になっていないため記録しません（{judged.MissingText}）。");
+            return As100201PanelProtocol.Nak($"{NakJudgeNotPassed}（{judged.MissingText}）");
+        }
+        var notes = new List<string>
+        {
+            $"この個体の測定 {MeasurementCount} 回・操作 {OperationCount} 回",
+            judged.Passed ? "判定 合格" : $"判定が未合格のまま完了（{judged.MissingText}）"
+        };
         var endedNozzle = _nozzleStart;
         EndNozzleWithoutAligned(notes);
         var row = new As100201LedgerRow(_clock(), As100201LedgerEventKind.Done)
@@ -703,6 +744,7 @@ internal sealed class As100201LearningSession
         _undoable = null;
         _nozzleCheckedP = _nozzleCheckedR = null;   // 版 10
         _maxFlowChecked = null;                     // 版 14
+        _judged = As100201JudgeTally.None;          // 版 23
         Log?.Invoke($"完了を記録：{SerialNumber}（{row.Note}）。次の個体のシリアル番号を PC の画面で入れてください。");
         // 完了したら番号を空にする。次の個体の番号を入れるまで測定・操作を受け付けない(2026-11-26 人の決定)。
         SerialNumber = null;
@@ -741,6 +783,12 @@ internal sealed class As100201LearningSession
         else OperationCount--;
         _undoable = null;
         _lastEventIsMeasurement = target.MeasurementBefore;
+        // 版 23: 完了の前の判定を、取り消した記録の前に戻す(測定ならその測定で出た判定が消え、操作なら操作で消した判定が戻る)。
+        if (target.JudgedBefore is As100201JudgeTally judgedBefore && judgedBefore != _judged)
+        {
+            _judged = judgedBefore;
+            Log?.Invoke("完了の前の判定を、取り消した記録の前に戻しました：" + _judged.Summary);
+        }
         // 「合わせた」を取り消したら、合わせている状態に戻す(版 6)。合わせ始めを取り消したら、合わせている状態を終える。
         if (target.ReopensNozzle is not null)
         {
@@ -883,6 +931,8 @@ internal sealed record As100201UndoTarget(As100201LedgerRow Row, bool Measuremen
     public As100201UndoTarget? MaxFlowCheckBefore { get; init; }
     // 取り消すと、手順外の手直しの途中に戻る(「終え」の行のとき、その「始め」。版 19)。
     public As100201UndoTarget? ReopensRework { get; init; }
+    // 記録する前の完了の前の判定(版 23)。取り消したらこれに戻す。番号の続きで作った手直しの行などは null(戻さない)。
+    public As100201JudgeTally? JudgedBefore { get; init; }
 
     // パネルの確認とログに出す説明。測定は「10:15:03 PC（2回押し）」、操作は「10:15:03 ノズル P（近づける）」。
     public string Description
