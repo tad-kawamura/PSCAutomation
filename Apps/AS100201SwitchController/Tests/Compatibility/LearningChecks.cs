@@ -153,7 +153,7 @@ internal static class LearningChecks
             "PHASE DCP / DCN");
         Check(As100201WaveformSettings.Dc(true) is { AmplitudeVpp: 0, OffsetVolts: 5.0 } && As100201WaveformSettings.Dc(false) is { AmplitudeVpp: 0, OffsetVolts: -5.0 } &&
             As100201WaveformSettings.DcVolts * As100201WaveformSettings.MilliampsPerVolt == 30, "DC settings (0 Vpp, +-5 V = +-30 mA)");
-        Check(As100201PanelCommand.TryParse("VALVE", out c) && c.Kind == As100201PanelCommandKind.Valve && c.DisplayName == "バルブを動かす", "VALVE");
+        Check(As100201PanelCommand.TryParse("VALVE", out c) && c.Kind == As100201PanelCommandKind.Valve && c.DisplayName == "再調整", "VALVE");
         Check(As100201PanelCommand.TryParse("REMEASURE", out c) && c.Kind == As100201PanelCommandKind.Remeasure && c.DisplayName == "測り直す", "REMEASURE");
         Check(As100201PanelCommand.TryParse("STOP", out c) && c.Kind == As100201PanelCommandKind.Stop && c.DisplayName == "測定停止", "STOP");
         Check(As100201PanelCommand.TryParse("PAUSE", out c) && c.Kind == As100201PanelCommandKind.Pause && c.DisplayName == "一時停止" &&
@@ -1770,7 +1770,7 @@ internal static class LearningChecks
         (string Text, As100201NextStepKind Kind) Next(As100201NextStepState s) => As100201NextStep.Describe(s);
 
         // 版 6(2026-11-27): Arduino をなくした。始め方はタッチパネルの PC / CR、学習モードは手を動かす前に「バルブを動かす」。
-        Check(Next(ready) is { Kind: As100201NextStepKind.Ready } r && r.Text.Contains("PC / CR") && r.Text.Contains("バルブを動かす") && !r.Text.Contains("F8"), "learning ready");
+        Check(Next(ready) is { Kind: As100201NextStepKind.Ready } r && r.Text.Contains("PC / CR") && r.Text.Contains("再調整") && !r.Text.Contains("F8"), "learning ready");
         Check(Next(ready with { Learning = false }) is { Kind: As100201NextStepKind.Ready } n && n.Text.Contains("PC / CR") && !n.Text.Contains("バルブ"), "normal ready");
         // 今回の人の画面: 接続も雛形もそろい、番号だけが無い → 番号を入れるよう出す
         Check(Next(ready with { SerialMissing = true, ReadyToMeasure = false }) is { Kind: As100201NextStepKind.Action } s && s.Text.Contains("シリアル番号"), "serial missing");
@@ -1811,7 +1811,7 @@ internal static class LearningChecks
         Check(Next(normalBlocked with { PanelReady = true }).Kind == As100201NextStepKind.Wait && Next(normalBlocked with { PanelReady = true }).Text.Contains("測定の準備"),
             "normal mode shows learning reasons");
         // 測定中は止め方(学習モードはバルブを動かす、通常モードは測定停止)
-        Check(Next(all with { Measuring = true }) is { Kind: As100201NextStepKind.Ready } m && m.Text.Contains("バルブを動かす"), "measuring");
+        Check(Next(all with { Measuring = true }) is { Kind: As100201NextStepKind.Ready } m && m.Text.Contains("再調整"), "measuring");
         Check(Next(all with { Measuring = true, Learning = false }).Text.Contains("測定停止"), "measuring in normal mode");
         Pass("next step: one reason at a time in fixing order (connections, panel, save, template, serial, selecting), measuring shows how to stop, normal mode needs the panel but has no learning reasons");
     }

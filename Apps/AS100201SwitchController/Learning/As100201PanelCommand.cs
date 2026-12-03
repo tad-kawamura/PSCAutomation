@@ -174,7 +174,7 @@ internal readonly record struct As100201PanelCommand(
                 case As100201PanelCommandKind.Done: return "完了";
                 case As100201PanelCommandKind.Undo: return "取消";
                 case As100201PanelCommandKind.Phase: return PhaseDisplayName(PhaseButton);
-                case As100201PanelCommandKind.Valve: return "バルブを動かす";
+                case As100201PanelCommandKind.Valve: return "再調整";   // 2026-12-03 「バルブを動かす」から(Tab5 のボタン名に合わせた)
                 case As100201PanelCommandKind.Remeasure: return "測り直す";
                 case As100201PanelCommandKind.Stop: return "測定停止";
                 case As100201PanelCommandKind.Judge: return "判定";

@@ -467,7 +467,7 @@ String describe(const String& line) {
   if (line == "ACT:DEMAG:TAP:DONE") return "ちょんちょんで合わせた";
   if (line == "ACT:DEMAG:TAP:FAIL") return "減磁（ちょんちょん・合わせられない）";   // 版 17
   if (line == "ACT:DEMAG:TAP:CANCEL") return "減磁（ちょんちょん・戻る）";
-  if (line == "VALVE") return "バルブを動かす";
+  if (line == "VALVE") return "再調整";   // 2026-12-03: 名前だけ「バルブを動かす」から変えた(行は VALVE のまま)
   if (line == "REMEASURE") return "測り直す";
   if (line == "STOP") return "測定停止";
   if (line == "JUDGE") return "判定";   // 版 13
@@ -799,7 +799,7 @@ void handleLine(Path from, const String& line) {
     nozzleCheckedR = r;
     // 版 14: 済んだら次は最大流量の確認(②)。
     if (!wasDone && nozzleChecksDone() && panelMode == 'L')
-      setMessage(MSG_OK, "ノズルの確認が済みました", maxFlowChecked ? "「バルブを動かす」から着磁・減磁・スペーサーに進めます"
+      setMessage(MSG_OK, "ノズルの確認が済みました", maxFlowChecked ? "「再調整」から着磁・減磁・スペーサーに進めます"
                                                                      : "次に、最大流量を確かめてください（PC・CR の位相2 を続けて測る）");
     // 版 11: 減磁したとき(2026-12-01 から着磁・スペーサーも。番号を決め直したときも)は PC が確認を最初からにする。1 画面目は確認の画面になる。
     // 完了のあと(番号が無い。LAST:X:)は番号の案内が先に出るので、ここでは知らせない。
@@ -886,7 +886,7 @@ void handleLine(Path from, const String& line) {
     }
     flowRange = parts[2];
     if (!serialMissingShown()) screen = FLOW_RESULT;
-    setMessage(MSG_OK, "最大流量の確認を記録しました", "「閉じる」のあと「バルブを動かす」から着磁・減磁・スペーサーに進めます");
+    setMessage(MSG_OK, "最大流量の確認を記録しました", "「閉じる」のあと「再調整」から着磁・減磁・スペーサーに進めます");
     dirty = true;
     return;
   }
@@ -1285,7 +1285,7 @@ void layoutButtons() {
     int y3 = homeTop + (ch + GAP) * 2;
     int valveW = leftW - stopW - judgeW - GAP * 2;
     if (rework) addButton(GAP, y3, valveW, ch, B_REWORK_DONE, "手直しを終えた", C_REWORK);
-    else addButton(GAP, y3, valveW, ch, B_VALVE, "バルブを動かす", C_VALVE);
+    else addButton(GAP, y3, valveW, ch, B_VALVE, "再調整", C_VALVE);   // 2026-12-03 人の指示で「バルブを動かす」から
     addButton(GAP + valveW + GAP, y3, judgeW, ch, B_JUDGE, "判定", C_DONE);
     addButton(GAP + leftW - stopW, y3, stopW, ch, B_STOP, "測定停止", C_YES);
     int rh = (bottom - homeTop - GAP) / 2;
@@ -1440,6 +1440,8 @@ bool buttonEnabled(const Button& b) {
                  (b.id == B_BACK && !aligningScreen()) ||
                  // 版 22: 外す差のページの差・測っていないは、入れる厚さのページへ進むだけ(送らない)。
                  (screen == SPACER_DIFF && spacerDiffRemoved && (b.id == B_DIFF || b.id == B_NOT_MEASURED)));
+  // 2026-12-03: 厚さのボタンは向きに合うものだけ(spacerThickSelectable)。外すより厚い・薄いものに絞る。
+  if (b.id == B_THICK && !spacerThickSelectable(b.value)) return false;
   if (!sends) return true;
   // 取消の「はい」は、PC から今の取消の対象が届いていて、取り消せるものがあるときだけ(版 5)。
   if (b.id == B_YES && (!lastRecordKnown || lastRecordKind == 0 || lastRecordKind == 'X')) return false;
@@ -1816,7 +1818,7 @@ void drawScreen() {
     drawGateSteps(2);
   }
   else if (screen == FLOW_RESULT) drawFlowResult();   // 版 14
-  else if (screen == OPS) drawTitle(movedMark ? String("測定中にしてしまった操作を選んでください") : String("バルブを動かす：操作を選んでください"));
+  else if (screen == OPS) drawTitle(movedMark ? String("測定中にしてしまった操作を選んでください") : String("再調整：操作を選んでください"));
   else if (screen == DEMAG) drawTitle("減磁：程度を選んでください" + moved);   // 版 11: ちょんちょんは合わせる画面へ進む
   else if (screen == SPACER) drawTitle(String("スペーサー ") + side + " 側：向きを選んでください" + moved);
   else if (screen == NOZZLE) drawTitle(String(side) + " 側の立ち上がりを合わせています");
@@ -1914,6 +1916,24 @@ bool spacerDirectionMatches() {
   return spacerUp ? c > 0 : c < 0;
 }
 
+// 厚さのボタンを押せるか(2026-12-03、人の指示「上げるで外す 0.45 を選んだら、入れるは 0.45 以上しか押せないように。下げるも同じ」)。
+// 入れる厚さのページ: 上げるなら外す厚さより厚いものだけ、下げるなら薄いものだけ(同じ厚さは向きと合わないので押せない。警告の決まりと同じ)。
+// 外す厚さのページ: 上げるならいちばん厚いもの、下げるならいちばん薄いものは、入れられるものが無いので押せない。
+bool spacerThickSelectable(int index) {
+  if (index < 0 || index >= SPACER_COUNT) return false;
+  float t = atof(SPACER_THICKNESSES[index]);
+  if (spacerPickRemoved) {
+    for (int i = 0; i < SPACER_COUNT; ++i) {
+      float d = atof(SPACER_THICKNESSES[i]) - t;
+      if (spacerUp ? d > 0.0005f : d < -0.0005f) return true;
+    }
+    return false;
+  }
+  if (removedIndex < 0) return true;
+  float d = t - atof(SPACER_THICKNESSES[removedIndex]);
+  return spacerUp ? d > 0.0005f : d < -0.0005f;
+}
+
 // 向きと厚さが合わないときの警告の画面(2026-12-03)。赤い帯に何が合わないかを大きく出し、その下に決まりを出す。
 void drawSpacerWarning() {
   if (spacerIndex < 0 || removedIndex < 0) return;
@@ -1995,8 +2015,11 @@ void drawSpacerPickGuide() {
   } else {
     drawFittedString("（いま入れるもの）", &fonts::lgfxJapanGothicP_28, 1.0f, cx, y + 250, maxW);
     if (removedIndex >= 0) {
+      // 2026-12-03: 押せるのは外すより厚い(上げる)・薄い(下げる)ものだけ(spacerThickSelectable)なので、その旨も出す。
       M5.Display.setTextColor(C_MSG_WARN_TEXT);
-      drawFittedString(String("外す：") + SPACER_THICKNESSES[removedIndex], &fonts::lgfxJapanGothicP_32, 1.0f, cx, y + 325, maxW);
+      drawFittedString(String("外す：") + SPACER_THICKNESSES[removedIndex], &fonts::lgfxJapanGothicP_32, 1.0f, cx, y + 300, maxW);
+      M5.Display.setTextColor(C_SUBTEXT);
+      drawFittedString(spacerUp ? "より厚いものから選ぶ" : "より薄いものから選ぶ", &fonts::lgfxJapanGothicP_28, 1.0f, cx, y + 342, maxW);
     }
   }
   M5.Display.setTextColor(C_TEXT);

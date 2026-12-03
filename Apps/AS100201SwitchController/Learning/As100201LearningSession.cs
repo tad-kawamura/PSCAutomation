@@ -44,6 +44,7 @@ internal sealed class As100201LearningSession
     // 版 6(2026-11-27): Arduino のスイッチをなくし、止めるきっかけを Tab5 と PC の画面のボタンにした。
     public const string StopByPcButton = "PC の測定停止";
     public const string StopByPhase = "PC / CR";
+    // 2026-12-03: Tab5 のボタン名は「再調整」に変えたが、台帳の停止のきっかけはこれまでの行と揃えるためこの言葉のまま。
     public const string StopByValve = "バルブを動かす";
     public const string StopByRemeasure = "測り直す";
     public const string StopByAligned = "合わせた";
