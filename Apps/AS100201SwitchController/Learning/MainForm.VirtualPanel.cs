@@ -94,8 +94,16 @@ internal sealed partial class MainForm : Form
         commands.Controls.Add(difference);
         commands.Controls.Add(VirtualButton("送る", () =>
         {
-            if (_virtualCommandComboBox.SelectedItem is As100201PanelCommand selected)
-                PressVirtualPanel(As100201VirtualPanelLink.WithSpacer(selected, (string)thickness.SelectedItem!, (string)removed.SelectedItem!,
+            if (_virtualCommandComboBox.SelectedItem is not As100201PanelCommand selected) return;
+            // 2026-12-03: タッチパネルと同じく、向きと厚さが合わなければ送らない(パネルは警告の画面で選び直させる)。
+            if (selected.Operation is As100201Operation.SpacerP or As100201Operation.SpacerR &&
+                !As100201SpacerCatalog.DirectionMatches(selected.Direction == "上げる", (string)thickness.SelectedItem!, (string)removed.SelectedItem!))
+            {
+                AppendLog($"代わりのパネル：向きと厚さが合いません（{selected.Direction}・{removed.SelectedItem}→{thickness.SelectedItem}）。" +
+                          "上げる＝厚いものを入れる、下げる＝薄いものを入れる。送りません。");
+                return;
+            }
+            PressVirtualPanel(As100201VirtualPanelLink.WithSpacer(selected, (string)thickness.SelectedItem!, (string)removed.SelectedItem!,
                     (string)difference.SelectedItem!));
         }));
         // よく使うものはボタンにも出す(版 6: 1 画面目の PC 位相1・CR 位相1・バルブを動かす、ノズルの画面の測り直す)。

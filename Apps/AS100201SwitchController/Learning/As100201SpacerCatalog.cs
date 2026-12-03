@@ -21,4 +21,15 @@ internal static class As100201SpacerCatalog
         ["NA", "-3", "-2", "-1", "0", "+1", "+2", "+3"];
 
     public const string DefaultThickness = "0.450";
+
+    // 向きと厚さが合っているか(2026-12-03、人の指摘。SN208 で「下げる」なのに 0.440 → 0.450 と厚い方を選んだ)。
+    // 上げる = 入れた方が厚い、下げる = 入れた方が薄い(P 側・R 側とも)。同じ厚さはどちらとも合わない。
+    // タッチパネルのスケッチ(spacerDirectionMatches)と同じ決まり。パネルは合わないと記録せずに選び直させる。
+    public static bool DirectionMatches(bool up, string thickness, string removedThickness)
+    {
+        if (!decimal.TryParse(thickness, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal inserted) ||
+            !decimal.TryParse(removedThickness, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal removed))
+            return false;
+        return up ? inserted > removed : inserted < removed;
+    }
 }

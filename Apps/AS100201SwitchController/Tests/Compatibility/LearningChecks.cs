@@ -194,6 +194,11 @@ internal static class LearningChecks
             As100201SpacerCatalog.Thicknesses.All(t => As100201PanelCommand.TryParse($"ACT:SPACER:P:UP:{t}:{t}:NA", out _)), "spacer catalog");
         Check(As100201SpacerCatalog.Differences.SequenceEqual(new[] { "NA", "-3", "-2", "-1", "0", "+1", "+2", "+3" }) &&
             As100201SpacerCatalog.Differences.All(d => As100201PanelCommand.TryParse($"ACT:SPACER:R:DOWN:0.450:0.460:{d}", out _)), "spacer differences");
+        // 2026-12-03(人の指摘、SN208 の 11:40): 向きと厚さの食い違い。上げる = 入れた方が厚い、下げる = 入れた方が薄い。同じ厚さは食い違い。
+        Check(As100201SpacerCatalog.DirectionMatches(up: true, "0.430", "0.420") && As100201SpacerCatalog.DirectionMatches(up: false, "0.540", "0.550") &&
+            !As100201SpacerCatalog.DirectionMatches(up: false, "0.450", "0.440") && !As100201SpacerCatalog.DirectionMatches(up: true, "0.430", "0.440") &&
+            !As100201SpacerCatalog.DirectionMatches(up: true, "0.450", "0.450") && !As100201SpacerCatalog.DirectionMatches(up: false, "0.450", "0.450") &&
+            As100201SpacerCatalog.DirectionMatches(up: true, "0.593", "0.271") && !As100201SpacerCatalog.DirectionMatches(up: true, "", "0.450"), "spacer direction matches thickness");
         // 版 5(2026-11-26): 操作の行の後ろの :MOVED(測定中に動かした)。どの操作にも付く。台帳の言葉は変えず、印だけ足す。
         Check(As100201PanelCommand.TryParse("ACT:MAG:MOVED", out c) && c.Moved && c.Operation == As100201Operation.Magnetize && c.Line == "ACT:MAG:MOVED" &&
             c.DisplayName == "着磁（測定中に動かした）", "MAG MOVED");
