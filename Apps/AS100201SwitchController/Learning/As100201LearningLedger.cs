@@ -207,6 +207,28 @@ internal sealed class As100201CsvLedger : IAs100201LearningLedger
         return rows;
     }
 
+    // 台帳の写しのフォルダー名(台帳と同じフォルダーの下。2026-12-03 人の選択)。
+    public const string BackupFolderName = "台帳の写し";
+
+    // 台帳の写しを取る(2026-12-03 人の選択。Excel で上書き保存されて台帳が読めなくなったときに戻せるように)。
+    // 置き場は 台帳のフォルダー\台帳の写し\<台帳の名前>_yyyyMMdd_HHmmss_<きっかけ>.csv。同じ名前があれば _2, _3 … を付ける。
+    // 台帳が無ければ何もせず null。写しは消さずに残す(何日分残すかは人が後で決める)。
+    // 人が Excel で開いていても読めるよう、書き込みを許して開く。書けなければ例外(呼び出し側でログに出すだけにする)。
+    public string? Backup(DateTime time, string reason)
+    {
+        if (!File.Exists(Location)) return null;
+        string directory = Path.Combine(Path.GetDirectoryName(Location) ?? "", BackupFolderName);
+        Directory.CreateDirectory(directory);
+        string stem = Path.GetFileNameWithoutExtension(Location) + "_" +
+            time.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture) + "_" + reason;
+        string path = Path.Combine(directory, stem + Path.GetExtension(Location));
+        for (int n = 2; File.Exists(path); n++) path = Path.Combine(directory, $"{stem}_{n}{Path.GetExtension(Location)}");
+        using (var source = new FileStream(Location, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        using (var target = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            source.CopyTo(target);
+        return path;
+    }
+
     // 人が Excel で開いていても読めるよう、書き込みを許して開く。
     private string ReadAllText()
     {

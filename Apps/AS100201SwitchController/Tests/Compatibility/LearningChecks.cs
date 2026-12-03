@@ -371,6 +371,19 @@ internal static class LearningChecks
             Check(reread.CheckLedger() && reread.FindSerial("SN145") is { MeasurementCount: 0, OperationCount: 1, Completed: false } && reread.FindSerial("SN146") is null,
                 "ledger history after restart");
 
+            // 台帳の写し(2026-12-03): 台帳と同じ中身を「台帳の写し」に。同じ秒・同じきっかけでも上書きしない。台帳が無ければ取らない。
+            var backupTime = new DateTime(2026, 12, 3, 16, 30, 5);
+            var ledgerFile = new As100201CsvLedger(ledgerPath);
+            string? copy1 = ledgerFile.Backup(backupTime, "SN161");
+            string? copy2 = ledgerFile.Backup(backupTime, "SN161");
+            Check(copy1 == Path.Combine(data, As100201CsvLedger.BackupFolderName, "調整記録_20261203_163005_SN161.csv") &&
+                copy2 == Path.Combine(data, As100201CsvLedger.BackupFolderName, "調整記録_20261203_163005_SN161_2.csv") &&
+                File.ReadAllBytes(copy1!).AsSpan().SequenceEqual(File.ReadAllBytes(ledgerPath)) && File.Exists(copy2), "ledger backup");
+            using (var reader = new FileStream(ledgerPath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+                Check(ledgerFile.Backup(backupTime, "起動") is not null, "ledger backup while opened by another");
+            Check(new As100201CsvLedger(Path.Combine(root, "nofile.csv")).Backup(backupTime, "起動") is null &&
+                !Directory.Exists(Path.Combine(root, As100201CsvLedger.BackupFolderName)), "backup of missing ledger");
+
             // 列の形が違う台帳(番号の列を足す前): 読めない・書き足さない。起動時に止め、台帳を移して「再試行」で再開する(2026-11-26)。
             string oldData = Path.Combine(root, "旧");
             Directory.CreateDirectory(oldData);

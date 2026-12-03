@@ -17,6 +17,8 @@ internal sealed partial class MainForm : Form
     private As100201PanelBattery? _panelBattery;
     private readonly As100201BatteryWatch _batteryWatch = new();
     private As100201LearningSession? _learning;
+    // 台帳のファイル(写しを取るため。2026-12-03)。
+    private As100201CsvLedger? _ledgerFile;
     private string? _lastPanelStatus;
     private (As100201Switch Press, int Phase)? _lastWaveform;
     private bool _retryDialogOpen;
@@ -45,7 +47,8 @@ internal sealed partial class MainForm : Form
         if (!IsLearningMode) return;
         // 保存先は雛形に依存しない(2026-11-10 人の決定)ので、起動時に決まる。フォルダーは最初に書くときに作る。
         string directory = LearningDataDirectory(AppContext.BaseDirectory);
-        _learning = new As100201LearningSession(new As100201CsvLedger(Path.Combine(directory, LedgerFileName)), _logger.SaveXdt)
+        _ledgerFile = new As100201CsvLedger(Path.Combine(directory, LedgerFileName));
+        _learning = new As100201LearningSession(_ledgerFile, _logger.SaveXdt)
         {
             SaveDirectory = directory
         };
@@ -53,6 +56,7 @@ internal sealed partial class MainForm : Form
         InitializeLiveCapture();
         AppendLog("学習モードで起動しました。タッチパネルの操作を記録し、測定のたびに xdt と台帳を保存します。");
         AppendLog($"学習モードの保存先：{directory}（台帳 {LedgerFileName}、xdt はシリアル番号のフォルダー SN145\\yyyyMMdd_HHmmss_SN145_側.xdt）");
+        BackupLedger("起動");
         // 台帳の列の形が今と違う(番号の列を足す前の台帳)・読めないときは、書き足さずに止める(2026-11-26)。
         if (_learning.CheckLedger())
             AppendLog("シリアル番号を画面の「シリアル番号」に入れて「決定」を押してください。入れるまで測定とパネルの操作を受け付けません。");
@@ -253,12 +257,30 @@ internal sealed partial class MainForm : Form
                     return;
                 }
             }
+            // 番号の行を書く前に写す(この個体の始めの台帳。台帳が壊れても前の個体までは戻せる)。
+            BackupLedger(serial);
             if (_learning.SelectSerial(serial, history)) _serialTextBox.Clear();
         }
         finally
         {
             _serialDialogOpen = false;
             AfterLearningChange();
+        }
+    }
+
+    // 台帳の写しを取る(2026-12-03 人の選択)。起動したときと、シリアル番号を決めたとき。
+    // 写せなくても記録は止めない(ログに出すだけ)。
+    private void BackupLedger(string reason)
+    {
+        if (_ledgerFile is null) return;
+        try
+        {
+            if (_ledgerFile.Backup(DateTime.Now, reason) is string path)
+                AppendLog("台帳の写しを取りました：" + Path.Combine(As100201CsvLedger.BackupFolderName, Path.GetFileName(path)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppendLog("台帳の写しを取れませんでした（記録は続けます）：" + ex.Message);
         }
     }
 
