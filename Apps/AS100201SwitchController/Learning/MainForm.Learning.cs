@@ -550,6 +550,7 @@ internal sealed partial class MainForm : Form
         _panel.StatusChanged -= PanelStatusChanged;
         _panel.BatteryReported -= PanelBatteryReported;
         _panel.ScreenChanged -= PanelScreenChanged;
+        _panel.SerialFocusRequested -= PanelSerialFocusRequested;
         if (_panelPaths is not null)
         {
             _panelPaths.PathChanged -= PanelPathChanged;

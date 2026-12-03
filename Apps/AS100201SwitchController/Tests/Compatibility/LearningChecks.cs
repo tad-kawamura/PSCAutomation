@@ -1439,6 +1439,11 @@ internal static class LearningChecks
         link.Receive("HOME");
         Check(screens.SequenceEqual(new[] { As100201PanelScreen.Selecting, As100201PanelScreen.NozzleR, As100201PanelScreen.Home }) &&
             received.Count == 0 && link.Sent.Count == 0, "screen lines before warm-up");
+        // 番号の案内に触れた(FOCUS:SERIAL、2026-12-04)も定期応答の安定を待たずに知らせ、返事は送らず、操作にもしない。
+        int focusRequests = 0;
+        panel.SerialFocusRequested += () => focusRequests++;
+        link.Receive("FOCUS:SERIAL");
+        Check(focusRequests == 1 && received.Count == 0 && link.Sent.Count == 0 && screens.Count == 3, "focus line before warm-up");
         // 定期応答が安定する前の操作は捨てて NAK。版 5 の HOLD は知らない行(返事なし)。
         link.Receive("HOLD");
         Check(received.Count == 0 && link.Sent.Count == 0, "HOLD before warm-up answered");

@@ -51,6 +51,26 @@ internal sealed partial class MainForm : Form
         }
     }
 
+    // Tab5 が「シリアル番号を入れてください」を出している間に人が触れたら(FOCUS:SERIAL)、アプリの画面を前に出し、
+    // 番号の欄に入力先を移す(2026-12-04 人の要望。アプリが LOGGER などの後ろにいて、マウスで前に出す手間があった)。
+    // Tab5 から呼ぶので Windows が入力先の切り替えを断ることがある。先に重なり順を上げておくので、画面は上に出る。
+    private void PanelSerialFocusRequested() => PostToUi(() =>
+    {
+        if (_closing || IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            WindowActivation.BringToTop(Handle);
+            Control input = IsLearningMode && _serialTextBox.Enabled ? _serialTextBox : this;
+            if (WindowActivation.TryActivate(this, input) && input == _serialTextBox) _serialTextBox.SelectAll();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // 前に出せなくても記録・測定には関わらない。
+            AppendLog("Tab5 から画面を前に出す：" + ex.Message);
+        }
+    });
+
     // タッチパネルの操作で LOGGER の画面が変わったら(測り始め・止める・位相の出し直し)、毎回 LOGGER を前に出す(2026-11-27 人の指示)。
     // Tab5 から呼ぶので、Windows は入力先の切り替えを断ることが多い。そのときも重なり順は上げてあるので、ログには出さない。
     // PC の画面のボタン(測定停止・測定開始(確認用))では出さない(押した人がアプリの画面を見ているため。AI の決め)。

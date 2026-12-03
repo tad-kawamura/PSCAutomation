@@ -191,6 +191,9 @@
 //     ①で P 側・R 側の両方が済んでも、自動で②へ進まない。①の画面のまま、済んだ側のボタンは「ノズル位置再確認」
 //     (押すとその側のノズルの画面へ。今までどおり ACT:NOZZLE:<P|R>:START)にし、下の段に「最大流量の確認へ進む」を出す。
 //     押したら②(flowGateChosen。パネルだけが覚える。①が最初からになったら下ろす)。位置再確認のノズルの画面の「戻る」は①へ
+//   - 2026-12-04 追記(人の要望。版 24 のまま): 「シリアル番号を入れてください」を出している間に画面に触れたら、FOCUS:SERIAL を送る。
+//     PC はアプリの画面を前に出し、番号の欄に入力先を移す(アプリが LOGGER などの後ろにいて、マウスで前に出す手間があったため)。
+//     この行を知らない古いアプリは異常ログに残すだけ、古いスケッチは送らないだけで、どの組み合わせでも困らないので版は変えない
 //
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
 //   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:24 を返す(この道が今の道になる)
@@ -198,6 +201,7 @@
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
 //   パネル → PC  PHASE:PC1|PC2|PC3|CR1|CR2|CR3 / VALVE / REMEASURE / STOP(版 6。位相3 は版 8。返事 ACK は表示しない)
+//   パネル → PC  FOCUS:SERIAL                   番号の案内を出している間に触れた(2026-12-04。PC はアプリを前に出す。返事は求めない)
 //   パネル → PC  PAUSE(版 18。上の帯の一時停止。PC は測っていれば止めて保存し、指令信号も止める。台帳にほかの行は書かない)
 //   パネル → PC  ACT:MAG / ACT:DEMAG:FULL / ACT:DEMAG:TAP:START|DONE|FAIL|CANCEL(版 11。FAIL は版 17)/ ACT:NOZZLE:P|R:START|DONE|CHECK|FAIL|CANCEL(CHECK は版 9、FAIL は版 16)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>:<入れた差>:<外した差>(版 22。版 20・21 は外した差なし、版 15〜19 は差なし)/ DONE / UNDO
 //               操作の行には、後ろに :MOVED(測定中に動かした)が付くことがある(版 5。戻る CANCEL には付かない)
@@ -300,6 +304,9 @@ const unsigned long DIM_AFTER_MS = 60000;          // 触らなければ画面�
 // ボタンを確定したあと、次のタッチを受け付けない時間(2026-12-02、人の指摘: 指が短い間に 2 回触れて、
 // 次の画面の同じ位置のボタンまで押してしまう。スイッチのチャタリングではない)。値は AI の仮決め。実物で決める。
 const unsigned long TOUCH_GUARD_MS = 400;
+// 番号の案内に触れたときに送る行(2026-12-04)。続けて触れても送りすぎないよう、FOCUS_RESEND_MS の間は送り直さない。
+static const char* const FOCUS_SERIAL_LINE = "FOCUS:SERIAL";
+const unsigned long FOCUS_RESEND_MS = 500;
 const uint8_t DIM_BRIGHTNESS = 24;                 // 暗いときの明るさ(0〜255。状態は読める程度。実物で決める)
 const unsigned long FRAME_INTERVAL_MS = 250;
 const unsigned long REPLY_TIMEOUT_MS = 2000;   // 送ってから ACK / NAK が来ないと「返事なし」を出す
@@ -403,6 +410,8 @@ unsigned long lastTouchAt = 0;
 String pendingLine;           // 送って返事を待っている行(空なら待っていない)
 unsigned long pendingAt = 0;
 int pressedIndex = -1;          // 押している最中のボタン(buttons の添字。なければ -1)
+unsigned long lastFocusAt = 0;      // 最後に FOCUS:SERIAL を送った時刻
+bool focusSentOnce = false;
 unsigned long lastActivateAt = 0;   // 最後にボタンを確定した時刻(TOUCH_GUARD_MS の間は次のタッチを受け付けない)
 bool activatedOnce = false;         // 起動してから 1 回でも確定した(起動直後に受け付けない時間を作らないため)
 // 版 5: 「測定中に動かした」の印(次に確定する操作 1 件に付く)。
@@ -2262,11 +2271,22 @@ void wake(unsigned long now) {
 // 暗いときの最初のタッチは明るくするだけで、ボタンとしては受け付けない(暗い画面を触って誤って記録しないため)。
 // 版 6 で、触れても測定は止めないことにした(HOLD をなくした。止めるのは「バルブを動かす」と測定停止)。
 // 2026-12-02: ボタンを確定してから TOUCH_GUARD_MS の間に触れ始めたタッチは、離すまで丸ごと受け付けない(押した色も付けない)。
+// 「シリアル番号を入れてください」を出している間に触れたら、PC にアプリの画面を前へ出してもらう(2026-12-04 人の要望)。
+// 番号は PC のアプリで入れるので、アプリが LOGGER などの後ろにいるとマウスで前に出す手間があった。返事は待たない。
+void requestPcFocus(unsigned long now) {
+  if (!serialMissingShown()) return;
+  if (focusSentOnce && now - lastFocusAt < FOCUS_RESEND_MS) return;
+  if (currentPath == PATH_NONE || !pathAlive(currentPath) || !writeLine(currentPath, FOCUS_SERIAL_LINE)) return;
+  lastFocusAt = now;
+  focusSentOnce = true;
+}
+
 void handleTouch(unsigned long now) {
   if (M5.Touch.getCount() == 0 && pressedIndex < 0) return;
   if (M5.Touch.getCount() > 0 && !dimmed) lastTouchAt = now;   // 押している間は暗くしない
   auto t = M5.Touch.getDetail();
   if (t.wasPressed()) {
+    requestPcFocus(now);   // 番号の案内に触れたら(暗い画面を明るくするだけの最初の触れでも)PC のアプリを前に出してもらう
     if (dimmed) {
       wake(now);
       return;

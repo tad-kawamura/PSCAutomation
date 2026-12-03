@@ -78,6 +78,9 @@ internal sealed class As100201PanelProtocol : IDisposable
     public const string NozzleRLine = "NOZZLE:R";
     // ちょんちょんで合わせる画面(版 11)。ノズルの画面と同じく測定できる。
     public const string TapLine = "DEMAG:TAP";
+    // 「シリアル番号を入れてください」を出している Tab5 に人が触れた(2026-12-04 人の要望。版 24 のまま)。
+    // PC はアプリの画面を前に出し、番号の欄に入力先を移す。返事は求めない。知らない古いアプリは異常ログに残すだけ。
+    public const string FocusSerialLine = "FOCUS:SERIAL";
 
     public static bool TryParseScreen(string line, out As100201PanelScreen screen)
     {
@@ -154,6 +157,8 @@ internal sealed class As100201PanelProtocol : IDisposable
     public event Action<As100201PanelBattery>? BatteryReported;
     // パネルの画面の位置(HOME / SELECT / NOZZLE:P / NOZZLE:R / DEMAG:TAP)。
     public event Action<As100201PanelScreen>? ScreenChanged;
+    // 番号の案内に人が触れた(FOCUS:SERIAL)。アプリの画面を前に出す合図。
+    public event Action? SerialFocusRequested;
 
     public As100201PanelProtocol(IAs100201SerialLink link)
     {
@@ -384,6 +389,11 @@ internal sealed class As100201PanelProtocol : IDisposable
         {
             // パネルの画面の位置(版 4・6)。受け付けの決まり(定期応答の安定)と関係なく知らせる。つなぎ直した直後にも届くため。
             ScreenChanged?.Invoke(screen);
+        }
+        else if (line == FocusSerialLine)
+        {
+            // 画面を前に出すだけで記録は変えないので、定期応答の安定を待たずに知らせる。
+            SerialFocusRequested?.Invoke();
         }
         else if (As100201PanelCommand.TryParse(line, out var command))
         {
