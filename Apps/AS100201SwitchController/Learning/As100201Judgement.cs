@@ -34,6 +34,12 @@ internal sealed record As100201JudgeSettings
     // (位相を出し直した直後は、電流が跳んだあと流量が遅れて上がるので、誤った電流を読まないため)。
     public int CalmPoints { get; init; } = 100;
     public double CalmStep { get; init; } = 0.3;
+    // 区間の始め(測り始めは SkipSeconds のあと)から CalmPoints 点たたないうちに流れ始めたとき(2026-12-04、人の承認)は、
+    // 前の ShortCalmPoints 点だけを見て読む。その間に流量が ShortCalmDrop より下がっていないこと(前に流れていた流量が減っていく所を
+    // 読まない)と、区間の始めからそこまで電流に MaxStep を超える段差が無いこと(跳ばした段差のあとを読まない)を足して確かめる。
+    // PC 0°・CR 140° から測ると約 1.4 秒で流れ始め、CalmPoints だけでは読めなかった(SN163・SN165)。
+    public int ShortCalmPoints { get; init; } = 30;
+    public double ShortCalmDrop { get; init; } = 0.02;
     // 立ち上がりの帰り(2026-12-03)は、下回る前の CalmPoints 点と下回ったあとの数点で、流量が 1 点でこれより大きく動いた所を読まない
     // (人が流路を手で切り替えると、+25 mA でも流量が 1 点で 3 L/min → 0 に落ちる。SN161 で見えた。弁が閉じていくときは 1 点 0.01 前後)。
     public double BackFlowStep { get; init; } = 0.3;
@@ -390,18 +396,30 @@ internal static class As100201Judgement
     }
 
     // 行き(流れ始め)。区間 [from, to) の中で最後のもの。無ければ null。読み方は版 13 のまま。
+    // 2026-12-04: 区間の始めから CalmPoints 点たたないうちに流れ始めたときは、前の ShortCalmPoints 点で読む(ShortCalmPoints の説明)。
     private static double? RiseGoing(IReadOnlyList<double> current, IReadOnlyList<double> flow, int from, int to, bool pc, As100201JudgeSettings s)
     {
         double sign = pc ? 1 : -1;
         double threshold = pc ? s.PcRiseThreshold : s.CrRiseThreshold;
+        int shortCalm = Math.Clamp(s.ShortCalmPoints, 1, s.CalmPoints);
         double? found = null;
-        for (int i = from + s.CalmPoints; i < to; i++)
+        for (int i = from + shortCalm; i < to; i++)
         {
             if (!(flow[i - 1] < threshold && flow[i] >= threshold)) continue;
-            if (sign * (current[i] - current[i - s.CalmPoints]) <= 0) continue;
+            bool near = i - from < s.CalmPoints;
+            int calmPoints = near ? shortCalm : s.CalmPoints;
+            if (sign * (current[i] - current[i - calmPoints]) <= 0) continue;
             bool calm = true;
-            for (int j = i - s.CalmPoints + 1; j < i && calm; j++)
+            for (int j = i - calmPoints + 1; j < i && calm; j++)
                 calm = Math.Abs(current[j] - current[j - 1]) <= s.CalmStep && flow[j - 1] < threshold;
+            if (calm && near)
+            {
+                // 前に流れていた流量が減っていく所ではない(窓の中で、それまでの最大から ShortCalmDrop より下がらない)。
+                double peak = double.MinValue;
+                for (int j = i - calmPoints; j < i && calm; j++) { peak = Math.Max(peak, flow[j]); calm = peak - flow[j] <= s.ShortCalmDrop; }
+                // 区間の始めからここまで、位相を跳ばした段差が無い(早送りで着いた直後の速い所は段差ではない)。
+                for (int j = from + 1; j <= i && calm; j++) calm = Math.Abs(current[j] - current[j - 1]) <= s.MaxStep;
+            }
             if (!calm) continue;
             // Excel は「しきい値以上で一番小さい流量」の点(同じ値なら先の点)を選ぶ(MIN(IF(…>=0.132…)) と MATCH)。
             // 超えた直後の CalmPoints 点の中で同じ選び方をする(SN158 の CR は、最初に超えた点 0.154 の次の 0.153 を選んでいた)。

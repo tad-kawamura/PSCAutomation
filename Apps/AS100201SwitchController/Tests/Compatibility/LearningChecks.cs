@@ -530,6 +530,45 @@ internal static class LearningChecks
         var jumped = As100201Judgement.Judge(jump, jumpFlow, 0.01, [new(true, false, 0)], settings);
         Check(jumped.PcRise.Text == As100201Judgement.RiseNotFound, "rise after a jump: " + jumped.PcRise);
 
+        // 2026-12-04(人の承認): 区間の始めから 1 秒たたないうちに流れ始めたときは、前の 0.3 秒で読む。
+        // PC 0° から測ると約 1.4 秒で流れ始める(SN165)。3.0 mA から開き、0.132 を超えるのは 3.88 mA(162 点目)、6 点前 = 約 3.74 mA。
+        var soon = new List<double>(); var soonFlow = new List<double>();
+        for (int i = 0; i <= 600; i++) { double x = i * 0.024; soon.Add(x); soonFlow.Add(x > 3.0 ? (x - 3.0) * 0.15 : 0.02); }
+        var soonJudge = As100201Judgement.Judge(soon, soonFlow, 0.01, [new(true, false, 0)], settings);
+        var soonOld = As100201Judgement.Judge(soon, soonFlow, 0.01, [new(true, false, 0)], settings with { ShortCalmPoints = 100 });
+        Check(settings.ShortCalmPoints == 30 && soonJudge.PcRise is { Mark: As100201JudgeMark.Pass } && soonJudge.PcRise.Text.StartsWith("行き 3.7", StringComparison.Ordinal) &&
+            soonOld.PcRise.Text == As100201Judgement.RiseNotFound, "rise soon after the start: " + soonJudge.PcRise + " / before: " + soonOld.PcRise);
+        // 前に流れていた流量が減っていき(しきい値の下で 0.106 → 0.062)、そのあと上がった所は読まない(SN158 の測り始めで見えた形)。
+        var fading = new List<double>(); var fadingFlow = new List<double>();
+        for (int i = 0; i <= 400; i++) { fading.Add(i * 0.024); fadingFlow.Add(i < 170 ? 0.4 - 0.002 * i : 0.062 + (i - 170) * 0.01); }
+        var fadingJudge = As100201Judgement.Judge(fading, fadingFlow, 0.01, [new(true, false, 0)], settings);
+        var fadingLoose = As100201Judgement.Judge(fading, fadingFlow, 0.01, [new(true, false, 0)], settings with { ShortCalmDrop = 1 });
+        Check(fadingJudge.PcRise.Text == As100201Judgement.RiseNotFound && fadingLoose.PcRise.Text.StartsWith("行き 4.", StringComparison.Ordinal),
+            "fading flow is not a rise: " + fadingJudge.PcRise + " / without the drop check: " + fadingLoose.PcRise);
+        // 測っている間に押した区間: 跳ばした段差(区間の始めの 4 点あと、12 → 2 mA)のあとは読まない。
+        // 早送りで着いた区間(着いた点の記録は約 0.1 秒早く、始めの 10 点は 1 点 0.9 mA で速い。段差ではない)は読む。
+        // どちらも 3.88 mA で 0.132 を超える所は区間の始めから 1 秒たたないうち(約 0.8〜0.9 秒)。
+        List<double> SecondSegment(bool jump, out List<double> q)
+        {
+            var c2 = new List<double>(); q = [];
+            for (int i = 0; i < 500; i++) { c2.Add(12); q.Add(0.02); }
+            double x = 0;
+            for (int i = 0; i <= 300; i++)
+            {
+                if (jump) x = i < 4 ? 12 : 2.0 + (i - 4) * 0.024;
+                else x = i < 10 ? -6.1 + i * 0.9 : 2.0 + (i - 9) * 0.024;
+                c2.Add(x); q.Add(x > 3.0 && i >= 10 ? (x - 3.0) * 0.15 : 0.02);
+            }
+            return c2;
+        }
+        var afterJump = SecondSegment(jump: true, out var afterJumpFlow);
+        var afterLanding = SecondSegment(jump: false, out var afterLandingFlow);
+        var jumpJudge = As100201Judgement.Judge(afterJump, afterJumpFlow, 0.01, [new(false, false, 0), new(true, false, 500)], settings);
+        var landingJudge = As100201Judgement.Judge(afterLanding, afterLandingFlow, 0.01, [new(false, false, 0), new(true, false, 500)], settings);
+        Check(jumpJudge.PcRise.Text == As100201Judgement.RiseNotFound, "rise soon after a jump in the segment: " + jumpJudge.PcRise);
+        Check(landingJudge.PcRise is { Mark: As100201JudgeMark.Pass } && landingJudge.PcRise.Text.StartsWith("行き 3.7", StringComparison.Ordinal),
+            "rise soon after a fast-forward landing: " + landingJudge.PcRise);
+
         // 台帳: 判定の行(種類「判定」、ファイル、備考)。数え方・取消の対象・直前の測定は変えない。読み戻せる。
         var (s, ledger, _, logs, _) = NewSession(new DateTime(2026, 12, 1, 16, 0, 0), []);
         Check(s.JudgeRefusal(measuring: false) == As100201LearningSession.NakNotMeasuring && s.JudgeRefusal(measuring: true) is null, "judge refusal");
@@ -558,7 +597,7 @@ internal static class LearningChecks
         Check(s2.HandleCommand(As100201PanelCommand.Parse("DONE:FORCE")) == "ACK:DONE:FORCE" && s2.SerialNumber is null && s2.JudgeRefusal(true) == As100201LearningSession.NakNoSerial,
             "judge refused without serial");
         Pass("judge button (v13): JUDGE line; rise = 6 points before the threshold (PC up, CR down), rated = flow at +-30 mA (both passes), DC average, " +
-            "not measured / not reached / no flow / after a jump; panel line and ledger note; judge row (kind 判定) keeps counts and undo target, reads back; refusals");
+            "not measured / not reached / no flow / after a jump; rise within 1 s of the segment start read on 0.3 s (not on fading flow or after a jump, yes after a fast-forward landing); panel line and ledger note; judge row (kind 判定) keeps counts and undo target, reads back; refusals");
     }
 
     // 3f. 最大流量の確認(画面②、版 14、2026-12-01 人の要望と決定)と、止めた測定の判定(版 14 の直し)
