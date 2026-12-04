@@ -219,6 +219,28 @@ internal static class AdviceChecks
             Check(back.Count == 2 && a.Pc!.Rise == 3.85 && a.Pc.Flow == 4.2 && a.Pc.Peak == 4.75 && a.Cr!.Peak is null && a.Cr!.FlowProblem == As100201Judgement.NoFlow && a.Cr.Rise is null &&
                   back[As100201AdviceHistory.CacheKey(@"SN1\b.xdt", "P0")].Problem == "読めない", "advice cache round trip");
 
+            // 学習の結果の置き場(2026-12-04): 前の置き場(直下)の 指示.csv・指示の元.csv を 学習の結果 へ移す。
+            // 移した先に同じ名前があれば移さずに残す。2 回目は何もしない。指示の元.csv は 学習の結果 に書く。
+            string data = Path.Combine(root, "移す");
+            Directory.CreateDirectory(data);
+            File.WriteAllText(Path.Combine(data, As100201AdviceLog.FileName), "前の指示");
+            File.WriteAllText(Path.Combine(data, As100201AdviceHistory.CacheFileName), "前の元");
+            var moved = As100201LearningResults.MoveOldFiles(data);
+            Check(moved.Count == 2 && !File.Exists(Path.Combine(data, As100201AdviceLog.FileName)) &&
+                  File.ReadAllText(As100201LearningResults.PathOf(data, As100201AdviceLog.FileName)) == "前の指示" &&
+                  File.ReadAllText(As100201LearningResults.PathOf(data, As100201AdviceHistory.CacheFileName)) == "前の元", "learning results move");
+            Check(As100201LearningResults.MoveOldFiles(data).Count == 0, "learning results move twice");
+            File.WriteAllText(Path.Combine(data, As100201AdviceLog.FileName), "直下にまた");
+            moved = As100201LearningResults.MoveOldFiles(data);
+            Check(moved.Count == 1 && moved[0].Contains("両方") && File.ReadAllText(Path.Combine(data, As100201AdviceLog.FileName)) == "直下にまた" &&
+                  File.ReadAllText(As100201LearningResults.PathOf(data, As100201AdviceLog.FileName)) == "前の指示", "learning results both kept");
+            string empty = Path.Combine(root, "空");
+            Directory.CreateDirectory(empty);
+            As100201AdviceHistory.BuildFromFolder(empty, [], [], new As100201JudgeSettings(), As100201AdviceSettings.Defaults, out int newlyRead, CancellationToken.None);
+            As100201AdviceHistory.SaveCache(As100201LearningResults.PathOf(empty, As100201AdviceHistory.CacheFileName), cache);
+            Check(newlyRead == 0 && File.Exists(Path.Combine(empty, As100201LearningResults.FolderName, As100201AdviceHistory.CacheFileName)) &&
+                  !File.Exists(Path.Combine(empty, As100201AdviceHistory.CacheFileName)), "learning results cache folder");
+
             // ADVICE: の行(区切りの | と改行は文から除く)。
             Check(As100201PanelProtocol.Advice("減磁|あ", "過去\r\nの例") == "ADVICE:減磁/あ|過去 の例" && As100201PanelProtocol.Advice("", "") == "ADVICE:|", "advice line");
         }

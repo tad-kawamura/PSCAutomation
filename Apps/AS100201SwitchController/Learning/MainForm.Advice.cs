@@ -4,7 +4,7 @@ namespace PSCAutomation.Apps.AS100201SwitchController;
 //   - 測っている間(取り込み 0.2 秒ごと)に PC・CR の立ち上がり(行き)と ±30 mA の流量を判定と同じ読み方で読み、
 //     最後の調整操作より後に読めたいちばん新しい値から、調整手順の決まりで次の操作を決めて Tab5 へ送る(ADVICE:)
 //   - 2 行目に、過去の台帳で同じ場面のときに熟練者がした操作の数(As100201AdviceHistory。起動時に裏で読む)
-//   - 指示が変わったとき・調整操作を記録したときに 学習データ\指示.csv に書く(アプリの指示と実際の操作の違い)
+//   - 指示が変わったとき・調整操作を記録したときに 学習データ\指示.csv に書く(アプリの指示と実際の操作の違い。2026-12-04 から 学習データ\学習の結果\指示.csv)
 //   - 試用の間は熟練者が作業し、指示は参考にしない(人)。判断は台帳・測定・Tab5 のほかの動きを変えない
 internal sealed partial class MainForm : Form
 {
@@ -26,7 +26,9 @@ internal sealed partial class MainForm : Form
         if (_learning is null) return;
         _adviceSettings = As100201AdviceSettings.Load(AppContext.BaseDirectory, out string? message);
         if (message is not null) AppendLog(message);
-        _adviceLog = new As100201AdviceLog(Path.Combine(directory, As100201AdviceLog.FileName));
+        // 指示.csv・指示の元.csv は 学習データ\学習の結果\ に置く(2026-12-04 人の選択)。前の置き場にあれば先に移す。
+        foreach (string moved in As100201LearningResults.MoveOldFiles(directory)) AppendLog(moved);
+        _adviceLog = new As100201AdviceLog(As100201LearningResults.PathOf(directory, As100201AdviceLog.FileName));
         _learning.RowAppended += AdviceLedgerRowAppended;
         _ = LoadAdviceExamplesAsync(directory);
     }

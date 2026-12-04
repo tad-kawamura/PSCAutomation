@@ -7,7 +7,7 @@ namespace PSCAutomation.Apps.AS100201SwitchController;
 // 次の操作の指示の「過去の似た場面」(SPEC_次の操作の指示.md、2026-12-04 承認)。
 // 台帳(と訂正.csv)を頭からなぞり、アプリが今するのと同じ決め方で、各調整操作の始めの時点の場面を出して、
 // そのとき熟練者が実際にした操作を場面ごとに数える。測定の値は保存した xdt を判定と同じ読み方で読む。
-// xdt の読み取りは時間がかかるので、学習データ\指示の元.csv に覚えておき、次からは新しい測定の分だけ読む。
+// xdt の読み取りは時間がかかるので、学習データ\学習の結果\指示の元.csv に覚えておき、次からは新しい測定の分だけ読む。
 internal sealed class As100201AdviceExamples
 {
     private readonly Dictionary<As100201AdviceScene, Dictionary<string, int>> _counts = [];
@@ -380,7 +380,7 @@ internal static class As100201AdviceHistory
         : note.StartsWith("合わせられない", StringComparison.Ordinal) ? key + "（合わせられない）"
         : key;
 
-    // ---- 覚えておくファイル(学習データ\指示の元.csv) ----
+    // ---- 覚えておくファイル(学習データ\学習の結果\指示の元.csv。2026-12-04 までは学習データの直下) ----
 
     public static Dictionary<string, MeasurementValues> LoadCache(string path)
     {
@@ -415,6 +415,8 @@ internal static class As100201AdviceHistory
             var fields = new[] { key[..bar], key[(bar + 1)..], ReaderVersion }.Concat(Side(v.Pc)).Concat(Side(v.Cr)).Append(v.Problem ?? "");
             text.Append(string.Join(",", fields.Select(As100201LedgerRow.Quote))).Append("\r\n");
         }
+        string? folder = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
         string temp = path + ".tmp";
         File.WriteAllText(temp, text.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
         File.Move(temp, path, overwrite: true);
@@ -427,7 +429,7 @@ internal static class As100201AdviceHistory
         IReadOnlyList<As100201CorrectionRow> corrections, As100201JudgeSettings judge, As100201AdviceSettings settings,
         out int newlyRead, CancellationToken cancel)
     {
-        string cachePath = Path.Combine(saveDirectory, CacheFileName);
+        string cachePath = As100201LearningResults.PathOf(saveDirectory, CacheFileName);   // 学習データ\学習の結果\(2026-12-04)
         var cache = LoadCache(cachePath);
         int read = 0;
         MeasurementValues? ReadValues(string file, IReadOnlyList<As100201JudgeSegment> segments)
