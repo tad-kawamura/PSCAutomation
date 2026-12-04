@@ -12,9 +12,9 @@ internal sealed record As100201AdviceSettings
 {
     public const string FileName = "AS100201SwitchController.advice.json";
 
-    // 立ち上がりの目標(仮)。承認のときは調整手順「PC 3.75mA / CR 9.5mA の少し右」から 3.75〜4.00・9.50〜9.80 としたが、
+    // 立ち上がりの目標。承認のときは調整手順「PC 3.75mA / CR 9.5mA の少し右」から 3.75〜4.00・9.50〜9.80 としたが、
     // 実装のあとに 11 台の台帳と xdt で読むと、熟練者が完了にした時点の値(行き)は PC 3.35〜4.37(手直しの SN208 は 3.01)、
-    // CR 9.71〜10.79 mA で、それでは完了のたびにノズルの指示が出るため、完了した範囲を目標の初期値にした(2026-12-04、AI)。
+    // CR 9.71〜10.79 mA で、それでは完了のたびにノズルの指示が出るため、完了した範囲を目標の初期値にした(2026-12-04、AI の案を人が承認「完了の範囲でよい」)。
     // 判定ボタンの範囲(PC 3.0〜4.8・CR 9.5〜10.8)より少し狭い。
     public double PcRiseMin { get; init; } = 3.30;
     public double PcRiseMax { get; init; } = 4.40;
