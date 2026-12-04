@@ -195,6 +195,12 @@
 //     PC はアプリの画面を前に出し、番号の欄に入力先を移す(アプリが LOGGER などの後ろにいて、マウスで前に出す手間があったため)。
 //     この行を知らない古いアプリは異常ログに残すだけ、古いスケッチは送らないだけで、どの組み合わせでも困らないので版は変えない
 //
+// 版 26(2026-12-04、人の要望と選択。SPEC_調整操作の記録.md「版 26 の変更」。SN169): 判定の結果の画面に「波形がおかしい」
+//   - 判定は〇でも、人が見て波形がおかしい(コイルがアーマチュアに当たり流量が途中で折れ曲がるなど)とき。右の列の下に置く
+//   - 押すと選ぶ画面(WAVE_BAD): 上の段で側(PC / CR / 両方)、下の段で学習に使えない値(最大流量・立ち上がり・どちらも)。
+//     側を選ぶまで下の段は押せない。下の段を押すと ACT:WAVEBAD:<側>:<値> を送り、1 画面目(手直し中)へ。「戻る」は結果の画面へ
+//   - PC は波形異常の行と手順外の手直し(始め)を書く。取消は 1 回で 2 行とも。手直し中は「波形がおかしい」を押せない
+//
 // 版 25(2026-12-04、人の要望・承認。SPEC_次の操作の指示.md): 次の操作の指示を下の知らせの帯に出す
 //   - PC は測っている波形から次の操作を決め、ADVICE:<1 行目>|<2 行目> で送る(変わったときと 1 秒ごと。学習モードだけ)
 //   - 下の帯は、ふだんは指示(紺の地。1 行目が指示、2 行目が過去の例か読めている値)。PC と切れたとき・返事が無いときは、
@@ -203,7 +209,7 @@
 //   - 切れている間は古い指示を出さない(切れたら指示を消し、つながり直して次の ADVICE: で出す)
 //
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
-//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:25 を返す(この道が今の道になる)
+//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:26 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
@@ -228,6 +234,7 @@
 //               読めたときと、NOZZLECHECK: と同じ時に届く
 //   PC → パネル  REWORK:<0|1>  手順外の手直しの途中か(版 19)。NOZZLECHECK: と同じ時に届く
 //   パネル → PC  ACT:REWORK:START|DONE(版 19。手順外の手直しを始める・終えた)
+//   パネル → PC  ACT:WAVEBAD:<PC|CR|BOTH>:<FLOW|RISE|BOTH>(版 26。判定の結果の画面の「波形がおかしい」。PC は波形異常の行と手直しの始めを書く)
 //   PC → パネル  JUDGEOK:<0|1>:<そろっていない項目の文>  完了の前の判定が合格か(版 23)。NOZZLECHECK: と同じ時と、判定のあとに届く
 //   パネル → PC  DONE:FORCE(版 23。判定が合格になっていないまま完了する)
 //   パネル → PC  REMEASURE:OPS(版 24。再調整の画面の「測り直す」。PC は止める前の位相で測り始める)
@@ -249,7 +256,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:25";  // 版 25。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:26";  // 版 26。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -340,7 +347,8 @@ uint16_t C_BG, C_HEADER, C_TEXT, C_SUBTEXT, C_OP, C_DONE, C_UNDO, C_BACK, C_SELE
 // 版 20: SPACER_DIFF(入れた厚さの表示との差)を戻した。入れた厚さのページのあとに出す。
 // 2026-12-03: SPACER_WARN(向きと厚さが合わないときの警告。入れた厚さのページと差のページの間に出す)を足した。
 // 版 23: DONE_CONFIRM(判定が合格になっていないときの完了の確認)を足した。
-enum Screen : uint8_t { HOME, OPS, DEMAG, NOZZLE, TAP, SPACER, SPACER_PICK, SPACER_DIFF, SPACER_WARN, UNDO_CONFIRM, RESULT, FLOW_RESULT, DONE_CONFIRM };
+// 版 26: WAVE_BAD(判定の結果の画面の「波形がおかしい」から。側と使えない値を選ぶ)を足した。
+enum Screen : uint8_t { HOME, OPS, DEMAG, NOZZLE, TAP, SPACER, SPACER_PICK, SPACER_DIFF, SPACER_WARN, UNDO_CONFIRM, RESULT, FLOW_RESULT, DONE_CONFIRM, WAVE_BAD };
 
 enum ButtonId : uint8_t {
   B_NONE, B_MAG, B_DEMAG, B_NOZ_P, B_NOZ_R, B_SPC_P, B_SPC_R, B_DONE, B_UNDO,
@@ -350,7 +358,8 @@ enum ButtonId : uint8_t {
   B_JUDGE, B_CLOSE, B_FLOW_DONE, B_PAUSE, B_REWORK_START, B_REWORK_DONE,
   B_SPC_FLIP, B_SPC_REPICK_REMOVED, B_SPC_REPICK_INSERTED,  // 向きと厚さが合わないときの警告の画面(2026-12-03)
   B_FORCE_DONE,  // 完了の確認の画面の「それでも完了する」(版 23)
-  B_TO_FLOW      // ①の画面の「最大流量の確認へ進む」(2026-12-03)
+  B_TO_FLOW,     // ①の画面の「最大流量の確認へ進む」(2026-12-03)
+  B_WAVE_BAD, B_WAVE_SIDE, B_WAVE_VALUE   // 版 26: 判定の結果の画面の「波形がおかしい」・側(PC / CR / 両方)・使えない値
 };
 
 // 発振器のボタン(版 6)。PHASE:<名前> で送る。位相の値は PC が STATE: で知らせる(PC の画面の位相の欄)。
@@ -456,6 +465,12 @@ bool maxFlowChecked = false;
 bool flowGateChosen = false;
 // 版 19: 今の番号が手順外の手直しの途中か(PC が REWORK: で知らせる。届くまでは手直し中でない)。
 bool reworking = false;
+// 版 26: 「波形がおかしい」の選ぶ画面で選んだ側(-1 まだ・0 PC・1 CR・2 両方)。選ぶ画面を開くたびに -1 に戻す。
+int waveSide = -1;
+static const char* const WAVE_SIDE_CODES[] = {"PC", "CR", "BOTH"};
+static const char* const WAVE_SIDE_LABELS[] = {"PC", "CR", "両方"};
+static const char* const WAVE_VALUE_CODES[] = {"FLOW", "RISE", "BOTH"};
+static const char* const WAVE_VALUE_LABELS[] = {"最大流量が\n使えない", "立ち上がりが\n使えない", "どちらも\n使えない"};
 // 版 23: 完了の前の判定が合格か(PC が JUDGEOK: で知らせる。届くまでは合格でない)と、そろっていない項目の文(「、」区切り)。
 bool judgeOk = false;
 String judgeMissing;
@@ -530,6 +545,7 @@ String describe(const String& line) {
   if (line == "PAUSE") return "一時停止";   // 版 18
   if (line == "ACT:REWORK:START") return "手順外の手直しを始める";   // 版 19
   if (line == "ACT:REWORK:DONE") return "手順外の手直しを終えた";
+  if (line.startsWith("ACT:WAVEBAD:")) return "波形がおかしい（手直しを始める）";   // 版 26
   // 版 12: DC のボタン。
   if (line == "PHASE:DCP") return "DC+5V";
   if (line == "PHASE:DCN") return "DC-5V";
@@ -685,7 +701,8 @@ void sendOperation(const String& line, Screen next) {
 // 今の画面の位置を PC に知らせる行(版 4・6)。
 const char* screenLine() {
   // 版 13: 結果の画面は 1 画面目の上に出すだけ。版 14: 最大流量の確認の結果の画面も(②は 1 画面目の代わり)。
-  if (screen == HOME || screen == RESULT || screen == FLOW_RESULT) return "HOME";
+  // 版 26: 波形がおかしいの選ぶ画面も、結果の画面の続きなので HOME。
+  if (screen == HOME || screen == RESULT || screen == FLOW_RESULT || screen == WAVE_BAD) return "HOME";
   if (screen == NOZZLE) return side == 'P' ? "NOZZLE:P" : "NOZZLE:R";
   if (screen == TAP) return "DEMAG:TAP";   // 版 11
   return "SELECT";
@@ -1061,6 +1078,13 @@ void handleLine(Path from, const String& line) {
                  "測ると「手直し中」として残ります。終えたら「手直しを終えた」を押してください");
       return;
     }
+    // 版 26: 波形がおかしい。PC は波形異常の行と手直しの始めを書いた(手直し中)。
+    if (target.startsWith("ACT:WAVEBAD:")) {
+      reworking = true;
+      setMessage(MSG_WARN, "波形異常を記録し、手直しを始めました",
+                 "この判定は合格に数えません。終えたら「手直しを終えた」を押してください");
+      return;
+    }
     if (target.startsWith("ACT:REWORK:DONE")) {
       reworking = false;
       setMessage(MSG_OK, "記録しました：手直しを終えました", "ノズルの確認（①）から始めてください");
@@ -1401,6 +1425,13 @@ void layoutButtons() {
     return;
   }
 
+  if (screen == RESULT && panelMode == 'L') {
+    // 版 26: 判定の結果の画面の右の列は、上に「閉じる」、下に「波形がおかしい」(判定は〇でも、人が見て波形がおかしいとき)。
+    const int waveH = 220;
+    addButton(rightX, top, rightW, bottom - top - waveH - GAP, B_CLOSE, "閉じる", C_BACK);
+    addButton(rightX, bottom - waveH, rightW, waveH, B_WAVE_BAD, "波形が\nおかしい", C_REWORK);
+    return;
+  }
   if (screen == RESULT || screen == FLOW_RESULT) {
     // 判定の結果の画面(版 13)・最大流量の確認の結果の画面(版 14): 表は drawResult / drawFlowResult が描く。右の列は「閉じる」だけ。
     addButton(rightX, top, rightW, bottom - top, B_CLOSE, "閉じる", C_BACK);
@@ -1409,6 +1440,21 @@ void layoutButtons() {
 
   const int titleH = 70;
   const int contentTop = top + titleH;
+
+  if (screen == WAVE_BAD) {
+    // 版 26: 上の段で側(PC / CR / 両方。選ぶだけで送らない)、下の段で使えない値(押すと送って手直し中の 1 画面目へ)。
+    // 側を選ぶまで下の段は押せない(buttonEnabled)。右の列は「戻る」(判定の結果の画面へ。何も送らない)。
+    const int sideH = 130;
+    const int sideTop = contentTop + 50;
+    int sw = (leftW - GAP * 2) / 3;
+    for (int i = 0; i < 3; ++i)
+      addButton(GAP + (sw + GAP) * i, sideTop, sw, sideH, B_WAVE_SIDE, WAVE_SIDE_LABELS[i], C_UNSELECTED, waveSide == i, i);
+    const int valueTop = sideTop + sideH + GAP + 60;
+    for (int i = 0; i < 3; ++i)
+      addButton(GAP + (sw + GAP) * i, valueTop, sw, bottom - valueTop, B_WAVE_VALUE, WAVE_VALUE_LABELS[i], C_REWORK, false, i);
+    addButton(rightX, top, rightW, bottom - top, B_BACK, "戻る", C_BACK);
+    return;
+  }
 
   if (screen == OPS) {
     // 操作の画面(版 6): 左の 3×2 は版 5 までの 1 画面目と同じ並び。右の列は上が戻る、下が「測定中に動かした」の印。
@@ -1551,12 +1597,17 @@ bool buttonEnabled(const Button& b) {
   // 版 20: 厚さのボタンは、どちらのページでも次のページへ進むだけ(送らない)。記録は差のページで送る(版 15〜19 は入れた厚さで送った)。
   bool sends = !(b.id == B_NO || b.id == B_UP || b.id == B_DOWN || b.id == B_TAB || b.id == B_THICK || b.id == B_MOVED ||
                  b.id == B_CLOSE || b.id == B_SPC_FLIP || b.id == B_SPC_REPICK_REMOVED || b.id == B_SPC_REPICK_INSERTED ||
+                 b.id == B_WAVE_BAD || b.id == B_WAVE_SIDE ||   // 版 26: 選ぶ画面へ進む・側を選ぶだけ(送らない)
                  (b.id == B_BACK && !aligningScreen()) ||
                  // 版 22: 外す差のページの差・測っていないは、入れる厚さのページへ進むだけ(送らない)。
                  (screen == SPACER_DIFF && spacerDiffRemoved && (b.id == B_DIFF || b.id == B_NOT_MEASURED)));
   // 2026-12-03: 厚さのボタンは向きに合うものだけ(spacerThickSelectable)。外すより厚い・薄いものに絞る。
   if (b.id == B_THICK && !spacerThickSelectable(b.value)) return false;
+  // 版 26: 手直し中は「波形がおかしい」を押せない(もう手直しを始めている。PC も断る)。
+  if (b.id == B_WAVE_BAD && reworking) return false;
   if (!sends) return true;
+  // 版 26: 使えない値は、側を選んでから。手直し中は押せない。
+  if (b.id == B_WAVE_VALUE && (waveSide < 0 || reworking)) return false;
   // 取消の「はい」は、PC から今の取消の対象が届いていて、取り消せるものがあるときだけ(版 5)。
   if (b.id == B_YES && (!lastRecordKnown || lastRecordKind == 0 || lastRecordKind == 'X')) return false;
   // ノズルの画面では、合わせている側でない方の発振器は押し間違いなので押せない(版 6、人の決定)。
@@ -1958,6 +2009,7 @@ void drawScreen() {
   else if (screen == NOZZLE) drawTitle(String(side) + " 側の立ち上がりを合わせています");
   else if (screen == TAP) drawTitle("ちょんちょんで減磁しています（波形を見ながら）");   // 版 11
   else if (screen == RESULT) drawResult();   // 版 13
+  else if (screen == WAVE_BAD) drawWaveBad();   // 版 26
   else if (screen == SPACER_PICK) drawSpacerPickLabel();   // 題名は出さない(2026-11-19、人の決定)。版 15: 札だけ
   else if (screen == SPACER_DIFF) {
     // 版 20: 版 3〜14 と同じ出し方。題名に向きと「外した→入れた」の厚さ。
@@ -2071,6 +2123,20 @@ bool spacerThickSelectable(int index) {
 }
 
 // 向きと厚さが合わないときの警告の画面(2026-12-03)。赤い帯に何が合わないかを大きく出し、その下に決まりを出す。
+// 波形がおかしいの選ぶ画面(版 26)。題名と、上の段(側)・下の段(使えない値)の見出し。ボタンは layoutButtons が並べる。
+void drawWaveBad() {
+  drawTitle("波形がおかしい：側と使えない値を選んでください");
+  const int leftW = M5.Display.width() - GAP - 300 - GAP - GAP;
+  const int contentTop = HEADER_H + GAP + 70;
+  M5.Display.setTextDatum(middle_left);
+  M5.Display.setTextColor(C_SUBTEXT);
+  drawFittedString("1. おかしい側", &fonts::lgfxJapanGothicP_32, 1.0f, GAP, contentTop + 25, leftW);
+  drawFittedString(waveSide < 0 ? "2. 学習に使えない値（先に側を選んでください）"
+                                : "2. 学習に使えない値（押すと記録して、手順外の手直しを始めます）",
+                   &fonts::lgfxJapanGothicP_32, 1.0f, GAP, contentTop + 50 + 130 + GAP + 30, leftW);
+  M5.Display.setTextColor(C_TEXT);
+}
+
 // 完了の確認の画面(版 23)。そろっていない項目を 1 行ずつ出す(PC の JUDGEOK: の文を「、」で分ける)。
 void drawDoneConfirm() {
   drawTitle("完了");
@@ -2204,6 +2270,14 @@ void activate(const Button& b) {
     // 一時停止(版 18)。画面は変えない(合わせている途中ならそのまま。再開は発振器のボタン)。
     case B_PAUSE:  sendCommand("PAUSE", screen); break;
     case B_CLOSE:  screen = HOME; break;
+    // 版 26: 判定の結果の画面の「波形がおかしい」→ 側と使えない値を選ぶ画面。側は毎回選び直す。
+    case B_WAVE_BAD:  waveSide = -1; screen = WAVE_BAD; break;
+    case B_WAVE_SIDE: waveSide = b.value; break;
+    // 使えない値を押したら送る(:MOVED は付けない)。PC は波形異常の行と手順外の手直し(始め)を書く。1 画面目(手直し中)へ。
+    case B_WAVE_VALUE:
+      if (waveSide < 0) break;
+      sendCommand(String("ACT:WAVEBAD:") + WAVE_SIDE_CODES[waveSide] + ":" + WAVE_VALUE_CODES[b.value], HOME);
+      break;
     // ①の画面の「最大流量の確認へ進む」(2026-12-03)。PC には送らない(②も画面の位置は HOME のまま)。
     case B_TO_FLOW:
       flowGateChosen = true;
@@ -2266,6 +2340,8 @@ void activate(const Button& b) {
       if (screen == NOZZLE) { sendCommand(String("ACT:NOZZLE:") + side + ":CANCEL", nozzleReturnScreen()); break; }
       // 版 11: ちょんちょんの画面の「戻る」も押し間違い: 合わせ始めを取り消して操作の画面へ。
       if (screen == TAP) { sendCommand("ACT:DEMAG:TAP:CANCEL", OPS); break; }
+      // 版 26: 波形がおかしいの選ぶ画面は、判定の結果の画面へ戻る(何も送らない)。
+      if (screen == WAVE_BAD) { screen = RESULT; break; }
       // 厚さ・差のページは 1 つ前のページへ(版 20: 差 → 入れた厚さ → 外した厚さ → 向き)。減磁・スペーサーは操作の画面へ(版 6)。
       // 操作の画面は 1 画面目へ(ノズルの確認が済む前なら①)。
       // 版 22: 入れる差 → 入れる厚さ → 外す差 → 外す厚さ → 向き。警告の画面は入れる厚さへ。

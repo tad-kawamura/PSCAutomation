@@ -63,7 +63,8 @@ internal sealed class As100201PanelProtocol : IDisposable
     //   測り始める。Tab5 は 1 画面目へ。
     // 版 25(2026-12-04、人の要望・承認。SPEC_次の操作の指示.md): 次の操作の指示 ADVICE:<1 行目>|<2 行目> を送る。Tab5 は下の知らせの
     //   帯にいつも出し、PC と切れたときだけ今の赤い知らせに替える。学習モードだけ。
-    public const int PanelVersion = 25;
+    // 版 26(2026-12-04、人の要望と選択。SN169): 判定の結果の画面の「波形がおかしい」ACT:WAVEBAD:<側>:<値>。波形異常の行と手順外の手直し(始め)を書く。
+    public const int PanelVersion = 26;
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null

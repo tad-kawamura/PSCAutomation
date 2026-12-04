@@ -177,6 +177,78 @@ internal static class As100201AdviceHistory
         return unused;
     }
 
+    // 波形異常の印(版 26、2026-12-04 人の要望と選択。SN169)。From より後、Time まで(含む)のその番号の測定は、選んだ側の選んだ値を読めないとして扱う。
+    // From はその印の前の手順外の手直し(終え)の時刻(無ければ最小)。
+    public sealed record WaveBadMark(string Serial, DateTime From, DateTime Time, bool Pc, bool Cr, bool Rise, bool Flow)
+    {
+        public bool Covers(As100201LedgerRow row) => row.SerialNumber == Serial && row.Time > From && row.Time <= Time;
+
+        public static WaveBadMark Create(string serial, DateTime from, DateTime time, string side, string degree) => new(serial, from, time,
+            Pc: side is "PC" or As100201PanelCommand.WaveBadBothSides,
+            Cr: side is "CR" or As100201PanelCommand.WaveBadBothSides,
+            Rise: degree is As100201PanelCommand.WaveBadRiseDegree or As100201PanelCommand.WaveBadBothDegree,
+            Flow: degree is As100201PanelCommand.WaveBadFlowDegree or As100201PanelCommand.WaveBadBothDegree);
+    }
+
+    // 台帳の波形異常の行(Tab5 の取消で取り消したもの・訂正で印を消したものを除く)と、訂正で後から足した波形異常(押し忘れ。側は「方向」の列)。
+    public static List<WaveBadMark> WaveBadMarks(IReadOnlyList<As100201LedgerRow> rows, IReadOnlyList<As100201CorrectionRow> corrections)
+    {
+        bool Active(As100201CorrectionRow c) => !corrections.Any(x => x.Cancels(c));
+        var lastReworkDone = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        var found = new List<(As100201LedgerRow Row, DateTime From)>();
+        foreach (var row in rows)
+        {
+            if (row.Operation == As100201PanelCommand.ReworkText && row.Kind == As100201LedgerEventKind.Operation &&
+                row.Degree == As100201PanelCommand.ReworkDoneDegree)
+                lastReworkDone[row.SerialNumber] = row.Time;
+            if (row.Operation != As100201PanelCommand.WaveBadText) continue;
+            if (row.Kind == As100201LedgerEventKind.Operation)
+                found.Add((row, lastReworkDone.GetValueOrDefault(row.SerialNumber, DateTime.MinValue)));
+            else if (row.Kind == As100201LedgerEventKind.Undo)
+            {
+                int index = found.FindLastIndex(f => f.Row.SerialNumber == row.SerialNumber);
+                if (index >= 0) found.RemoveAt(index);
+            }
+        }
+        var marks = found
+            .Where(f => !corrections.Any(c => c.Kind == As100201CorrectionKind.Unused && c.Targets(f.Row) && Active(c)))
+            .Select(f => WaveBadMark.Create(f.Row.SerialNumber, f.From, f.Row.Time, f.Row.Side, f.Row.Degree))
+            .ToList();
+        foreach (var c in corrections)
+        {
+            if (c.Kind != As100201CorrectionKind.Missed || c.Operation != As100201PanelCommand.WaveBadText || !Active(c)) continue;
+            DateTime from = rows.Where(r => r.SerialNumber == c.SerialNumber && r.Kind == As100201LedgerEventKind.Operation &&
+                    r.Operation == As100201PanelCommand.ReworkText && r.Degree == As100201PanelCommand.ReworkDoneDegree && r.Time <= c.TargetTime)
+                .Select(r => r.Time).DefaultIfEmpty(DateTime.MinValue).Max();
+            marks.Add(WaveBadMark.Create(c.SerialNumber, from, c.TargetTime, c.Direction, c.Degree));
+        }
+        return marks;
+    }
+
+    // 波形異常の印に当たる測定の値から、選んだ側の選んだ値を外す(版 26)。
+    public static MeasurementValues MaskWaveBad(MeasurementValues values, As100201LedgerRow row, IReadOnlyList<WaveBadMark> marks)
+    {
+        foreach (var mark in marks)
+        {
+            if (!mark.Covers(row)) continue;
+            values = values with
+            {
+                Pc = mark.Pc ? Mask(values.Pc, mark) : values.Pc,
+                Cr = mark.Cr ? Mask(values.Cr, mark) : values.Cr
+            };
+        }
+        return values;
+
+        static As100201AdviceReading? Mask(As100201AdviceReading? reading, WaveBadMark mark) => reading is null ? null :
+            reading with
+            {
+                Rise = mark.Rise ? null : reading.Rise,
+                Flow = mark.Flow ? null : reading.Flow,
+                FlowProblem = mark.Flow ? null : reading.FlowProblem,
+                Peak = mark.Flow ? null : reading.Peak
+            };
+    }
+
     // 台帳をなぞって数える。readValues は測定の行のファイル(台帳の書き方)と区間から値を返す(読めなければ null)。
     // 2026-12-04 追加: 完了までの操作の回数(予測)と、減磁の前後の向き(減磁の傾向)も数える。
     public static As100201AdviceExamples Build(IReadOnlyList<As100201LedgerRow> rows, IReadOnlyList<As100201CorrectionRow> corrections,
@@ -185,6 +257,7 @@ internal static class As100201AdviceHistory
     {
         var examples = new As100201AdviceExamples();
         var unused = UnusedFiles(rows, corrections);
+        var waveBad = WaveBadMarks(rows, corrections);   // 版 26
         var states = new Dictionary<string, As100201AdviceState>(StringComparer.Ordinal);
         var presses = new Dictionary<string, List<As100201LedgerRow>>(StringComparer.Ordinal);
         var pending = new Dictionary<string, (As100201AdviceDecision Decision, string Key, OperationEvent Event, As100201AdviceState Before)>(StringComparer.Ordinal);
@@ -234,6 +307,7 @@ internal static class As100201AdviceHistory
                     if (segments is null) continue;
                     var values = readValues(row.File, segments);
                     if (values is null) continue;
+                    values = MaskWaveBad(values, row, waveBad);   // 版 26: 波形異常の印より前の、選んだ側の選んだ値は使わない
                     if (values.Pc is not null) state = state.Merge(true, values.Pc);
                     if (values.Cr is not null) state = state.Merge(false, values.Cr);
                     states[serial] = state;

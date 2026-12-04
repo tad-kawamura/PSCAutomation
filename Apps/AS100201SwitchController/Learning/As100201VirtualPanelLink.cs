@@ -121,6 +121,7 @@ internal sealed class As100201VirtualPanelLink : IAs100201SerialLink
             foreach (string direction in new[] { "UP", "DOWN" })
                 lines.Add($"ACT:SPACER:{side}:{direction}:{As100201SpacerCatalog.DefaultThickness}:{As100201SpacerCatalog.DefaultThickness}:{As100201PanelCommand.NotMeasured}:{As100201PanelCommand.NotMeasured}");
         lines.AddRange(["ACT:REWORK:START", "ACT:REWORK:DONE"]);   // 版 19(手順外の手直し)
+        lines.AddRange(["ACT:WAVEBAD:CR:FLOW", "ACT:WAVEBAD:PC:RISE", "ACT:WAVEBAD:BOTH:BOTH"]);   // 版 26(波形がおかしい)
         lines.Add("DONE");
         lines.Add("DONE:FORCE");   // 版 23(判定が未合格のまま完了)
         lines.Add("UNDO");

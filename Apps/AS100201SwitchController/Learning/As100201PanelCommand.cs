@@ -44,7 +44,10 @@ internal enum As100201Operation
     MaxFlow,
     // 手順外の手直し(版 19、2026-12-02 人の相談と選択。SN208)。作業者の手順に無い大きな手直しの始めと終わり(程度「始め」「終え」)。
     // 中身は残さない。始めから終えまでの測定は学習に使わない(備考「手直し中」)
-    Rework
+    Rework,
+    // 波形異常(版 26、2026-12-04 人の要望と選択。SN169)。判定は〇でも人が見て波形がおかしい(コイルがアーマチュアに当たるなど)。
+    // 側(PC・CR・両方)と使えない値(最大流量・立ち上がり・どちらも)を残し、続けて手順外の手直しを始める
+    WaveBad
 }
 
 // ノズルの立ち上がりを合わせる作業の段階(版 6、2026-11-26 承認)。ノズル以外は None。
@@ -75,6 +78,7 @@ internal enum As100201NozzleStep
 //   ACT:REWORK:START|DONE(版 19。手順外の手直しを始める・終えた。:MOVED が付くことがある)
 //   DONE:FORCE(版 23。判定が合格になっていないまま完了する)
 //   REMEASURE:OPS(版 24。再調整の画面の「測り直す」)
+//   ACT:WAVEBAD:PC|CR|BOTH:FLOW|RISE|BOTH(版 26。判定の結果の画面の「波形がおかしい」。:MOVED は付かない)
 // 版 3(2026-11-13、人の指示): スペーサーは向きのあとに厚さ(箱の表示、mm。例 0.450)と、表示との差(μm。例 +2 / -1 / 0、
 // 測っていなければ NA)を選ぶ。台帳に書く言葉(操作・方向・程度・厚さ)はここで決める。スペーサーの差は「程度」の列に書く。
 // 版 15(2026-12-01、人の決定): 表示との差はミクロン単位で簡易に測れないのでやめ、代わりに外した厚さ(箱の表示)を選ぶ。
@@ -104,6 +108,18 @@ internal readonly record struct As100201PanelCommand(
     public const string ReworkDoneDegree = "終え";
     public bool IsReworkStart => Operation == As100201Operation.Rework && Degree == ReworkStartDegree;
     public bool IsReworkDone => Operation == As100201Operation.Rework && Degree == ReworkDoneDegree;
+    // 版 26: 波形異常の台帳の言葉。操作の列、側の列(PC・CR・PC・CR)、程度の列(使えない値)。
+    public const string WaveBadText = "波形異常";
+    public const string WaveBadFlowDegree = "最大流量が使えない";
+    public const string WaveBadRiseDegree = "立ち上がりが使えない";
+    public const string WaveBadBothDegree = "どちらも使えない";
+    public const string WaveBadBothSides = "PC・CR";
+    public bool IsWaveBad => Operation == As100201Operation.WaveBad;
+    // 波形異常の側(台帳の「側」の列に書く。PC / CR / PC・CR)。波形異常以外は空。
+    public string WaveSide { get; init; } = "";
+    // 手順外の手直し(始め)の行(版 26。波形異常の続きに書く)。
+    public static As100201PanelCommand ReworkStartCommand => new("ACT:REWORK:START", As100201PanelCommandKind.Operation,
+        As100201Operation.Rework, "", ReworkStartDegree) { PhaseButton = "" };
     // 発振器のボタンの名前(版 6)。PC の画面の位相 4 つ(PC 1 回押し・2 回押し・CR 1 回押し・2 回押しだった欄)に当たる。
     // 版 8(2026-12-01): 位相3(PC3 / CR3。立ち上がりの帰りを見る)を足した。
     // 版 12(2026-12-01): DC のボタン DCP(+5V・+30mA 固定)/ DCN(-5V・-30mA 固定)を足した(ちょんちょんの画面。最大流量を見る)。
@@ -147,6 +163,7 @@ internal readonly record struct As100201PanelCommand(
         As100201Operation.SpacerR => "スペーサー R",
         As100201Operation.MaxFlow => "最大流量の確認",
         As100201Operation.Rework => ReworkText,
+        As100201Operation.WaveBad => WaveBadText,
         _ => ""
     };
 
@@ -193,6 +210,7 @@ internal readonly record struct As100201PanelCommand(
                 case As100201PanelCommandKind.NozzleCancel:
                     return Operation == As100201Operation.Demagnetize ? $"{OperationText}（{Degree}・戻る）" : OperationText + " 側（戻る）";
             }
+            if (IsWaveBad) return $"{OperationText}（{WaveSide}・{Degree}）";   // 版 26
             string name = Operation is As100201Operation.NozzleP or As100201Operation.NozzleR
                 or As100201Operation.SpacerP or As100201Operation.SpacerR ? OperationText + " 側" : OperationText;
             // 減磁(版 11 のちょんちょん)は程度を先に書く(例「減磁（ちょんちょん・合わせ始め）」)。
@@ -261,6 +279,17 @@ internal readonly record struct As100201PanelCommand(
         {
             // 版 14: 「測定中に動かした」の印は付かない(バルブを動かす操作ではないため)。
             result = new(line, As100201PanelCommandKind.MaxFlowCheck, As100201Operation.MaxFlow, "", "") { PhaseButton = "" };
+            return true;
+        }
+        // 版 26: 波形がおかしい(判定の結果の画面)。:MOVED は付かない(バルブを動かす操作ではないため)。
+        if (line.StartsWith("ACT:WAVEBAD:", StringComparison.Ordinal))
+        {
+            string[] w = line.Split(':');
+            if (w.Length != 4) return false;
+            string? side = w[2] switch { "PC" => "PC", "CR" => "CR", "BOTH" => WaveBadBothSides, _ => null };
+            string? degree = w[3] switch { "FLOW" => WaveBadFlowDegree, "RISE" => WaveBadRiseDegree, "BOTH" => WaveBadBothDegree, _ => null };
+            if (side is null || degree is null) return false;
+            result = new(line, As100201PanelCommandKind.Operation, As100201Operation.WaveBad, "", degree) { PhaseButton = "", WaveSide = side };
             return true;
         }
         if (!line.StartsWith("ACT:", StringComparison.Ordinal)) return false;

@@ -217,10 +217,12 @@ internal sealed class As100201CorrectionItem
 
     public bool IsMeasurement => Row?.Kind == As100201LedgerEventKind.Measurement;
     public bool IsSpacer => Row is { Kind: As100201LedgerEventKind.Operation } row && As100201CorrectionList.IsSpacer(row.Operation);
+    // 波形異常の行(版 26)。「測定を使わない」と同じ訂正で、印を消せる(押し間違い用)。
+    public bool IsWaveBad => Row is { Kind: As100201LedgerEventKind.Operation } row && row.Operation == As100201PanelCommand.WaveBadText;
 
     public bool CanFixThickness => Row is not null && !Undone && IsSpacer;
     public bool CanAddMissed => Row is not null && !Undone;
-    public bool CanMarkUnused => IsMeasurement && !Undone && Unused is null;
+    public bool CanMarkUnused => (IsMeasurement || IsWaveBad) && !Undone && Unused is null;
     // 「この訂正を取り消す」で取り消す訂正。厚さは新しいものから 1 つずつ戻る。
     public As100201CorrectionRow? Cancellable => Missed ?? ThicknessFix ?? Unused;
 
@@ -241,7 +243,7 @@ internal sealed class As100201CorrectionItem
             if (Missed is not null) return "押し忘れを足した";
             if (Undone) return "取消済み（Tab5）";
             if (ThicknessFix is not null) return $"→ 外した {ThicknessFix.RemovedThickness} → 入れた {ThicknessFix.Thickness} に訂正";
-            if (Unused is not null) return "→ 使わない";
+            if (Unused is not null) return IsWaveBad ? "→ 印を消した" : "→ 使わない";
             return "";
         }
     }
@@ -325,7 +327,7 @@ internal static class As100201CorrectionList
                     case As100201CorrectionKind.Thickness when item.IsSpacer:
                         item.ThicknessFix = correction;   // 新しいものが効く
                         break;
-                    case As100201CorrectionKind.Unused when item.IsMeasurement:
+                    case As100201CorrectionKind.Unused when item.IsMeasurement || item.IsWaveBad:
                         item.Unused ??= correction;
                         break;
                     case As100201CorrectionKind.Missed:
@@ -345,6 +347,7 @@ internal static class As100201CorrectionList
         string stage = Stages.FirstOrDefault(s => row.Note.StartsWith(s, StringComparison.Ordinal)) ?? "";
         var parts = IsSpacer(row.Operation)
             ? new[] { row.Operation, row.Direction, ThicknessText(row.RemovedThickness, row.Thickness) }
+            : row.Operation == As100201PanelCommand.WaveBadText ? new[] { row.Operation, row.Side, row.Degree }   // 版 26
             : new[] { row.Operation, row.Direction, row.Degree, stage };
         return string.Join(" ", parts.Where(p => p.Length > 0));
     }
@@ -354,6 +357,7 @@ internal static class As100201CorrectionList
     {
         var parts = IsSpacer(row.Operation)
             ? new[] { row.Operation, row.Direction, ThicknessText(row.RemovedThickness, row.Thickness) }
+            : row.Operation == As100201PanelCommand.WaveBadText ? new[] { row.Operation, row.Direction, row.Degree }   // 版 26: 波形異常の側は「方向」の列
             : new[] { row.Operation, row.Degree };
         return string.Join(" ", parts.Where(p => p.Length > 0));
     }
@@ -388,7 +392,7 @@ internal static class As100201CorrectionList
         As100201CorrectionRow.For(time, As100201CorrectionKind.Missed, after) with
         {
             Operation = operation,
-            Direction = IsSpacer(operation) ? direction : "",
+            Direction = IsSpacer(operation) || operation == As100201PanelCommand.WaveBadText ? direction : "",   // 版 26: 波形異常の側
             Degree = IsSpacer(operation) ? NotMeasuredDegree : degree,
             Thickness = IsSpacer(operation) ? inserted : "",
             RemovedThickness = IsSpacer(operation) ? removed : ""

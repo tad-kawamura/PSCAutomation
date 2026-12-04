@@ -47,9 +47,9 @@ internal static class LearningChecks
 
         // 並べる行は全部パネルの行として読め、重複がない(版 11: 発振器 6・バルブを動かす・着磁 1・減磁 4(しっかり・ちょんちょん 3)・ノズル 8・測り直す・
         // スペーサー 4・完了・取消・測定停止・判定(版 13)・最大流量の確認(版 14)・一時停止(版 18)・手順外の手直し 2(版 19)・それでも完了する(版 23)・
-        // 再調整の画面の測り直す(版 24))。
+        // 再調整の画面の測り直す(版 24)・波形がおかしい 3(版 26))。
         var lines = As100201VirtualPanelLink.AllCommands.Select(c => c.Line).ToList();
-        Check(lines.Count == 40 && lines.Distinct().Count() == 40 && lines.Contains("REMEASURE:OPS") && lines.Contains("PAUSE") && lines.Contains("ACT:REWORK:START") && lines.Contains("ACT:REWORK:DONE") && lines.Contains("ACT:NOZZLE:P:FAIL") && lines.Contains("ACT:DEMAG:TAP:FAIL") && lines.Contains("JUDGE") && lines.Contains("ACT:MAXFLOW:DONE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:0.450:NA:NA") &&
+        Check(lines.Count == 43 && lines.Distinct().Count() == 43 && lines.Contains("ACT:WAVEBAD:CR:FLOW") && lines.Contains("REMEASURE:OPS") && lines.Contains("PAUSE") && lines.Contains("ACT:REWORK:START") && lines.Contains("ACT:REWORK:DONE") && lines.Contains("ACT:NOZZLE:P:FAIL") && lines.Contains("ACT:DEMAG:TAP:FAIL") && lines.Contains("JUDGE") && lines.Contains("ACT:MAXFLOW:DONE") && lines.Contains("PHASE:DCN") && lines.Contains("ACT:DEMAG:TAP:CANCEL") && lines.Contains("PHASE:CR3") && lines.Contains("ACT:NOZZLE:R:CHECK") && lines.Contains("ACT:NOZZLE:R:CANCEL") && lines.Contains("ACT:SPACER:P:DOWN:0.450:0.450:NA:NA") &&
             lines[0] == "PHASE:PC1" && lines.Contains("VALVE") && lines.Contains("REMEASURE") &&
             lines[^7] == "DONE" && lines[^6] == "DONE:FORCE" && lines[^5] == "UNDO" && lines[^4] == "STOP" && lines[^3] == "JUDGE" && lines[^2] == "ACT:MAXFLOW:DONE" && lines[^1] == "PAUSE", "virtual panel command list");
         Check(!link.Press("ACT:MAG") && received.Count == 0, "pressed before connection");
@@ -244,7 +244,9 @@ internal static class LearningChecks
         // 版 23(2026-12-03、完了は判定が合格になってから。JUDGEOK: と DONE:FORCE)。版 22 までのスケッチは書き込み直しを求める。
         // 版 24(2026-12-03、再調整の画面の測り直す。REMEASURE:OPS)。版 23 までのスケッチは書き込み直しを求める。
         // 版 25(2026-12-04、次の操作の指示 ADVICE:)。版 24 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:25") is null, "panel version 25 rejected");
+        // 版 26(2026-12-04、判定の結果の画面の波形がおかしい ACT:WAVEBAD)。版 25 までのスケッチは書き込み直しを求める。
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:26") is null, "panel version 26 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:25")?.Contains("版 25") == true, "panel version 25 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:24")?.Contains("版 24") == true, "panel version 24 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:23")?.Contains("版 23") == true, "panel version 23 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:22")?.Contains("版 22") == true, "panel version 22 accepted");
@@ -700,7 +702,7 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE", out var c) && c.Kind == As100201PanelCommandKind.MaxFlowCheck &&
             c.Operation == As100201Operation.MaxFlow && c.DisplayName == "最大流量を確認した" &&
             !As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE:MOVED", out _) && !As100201PanelCommand.TryParse("ACT:MAXFLOW:START", out _), "MAXFLOW line");
-        Check(As100201PanelProtocol.PanelVersion == 25 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 25");
+        Check(As100201PanelProtocol.PanelVersion == 26 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 26");
 
         // 高い・合う・低い: 判定と同じ模擬の波形(PC +30 mA で 3.90、CR -30 mA で 5.13〜5.14 L/min)。
         var current = new List<double>();
@@ -1194,6 +1196,86 @@ internal static class LearningChecks
         Pass("tap demag (v11): START / DONE / CANCEL rows (degree ちょんちょん), measurements inside the work, DONE and FULL reset the nozzle checks (undo restores, GOTO:DEMAG:TAP), MAG / spacer also reset (2026-12-01 pm), nozzle does not, done while tapping noted, FAIL (v17) resets like DONE and undo reopens");
         PauseChecks();
         ReworkChecks();
+        WaveBadChecks();
+    }
+
+    // 版 26(2026-12-04、人の要望と選択。SN169): 判定の結果の画面の「波形がおかしい」。波形異常の行 + 手順外の手直し(始め)、
+    // 取消は 1 回で 2 行とも。学習側は印より前(前の手直しの終えのあと)の測定の、選んだ側の選んだ値を外す。訂正で印を消す・後から足す。
+    private static void WaveBadChecks()
+    {
+        Check(As100201PanelCommand.TryParse("ACT:WAVEBAD:CR:FLOW", out var c) && c.Kind == As100201PanelCommandKind.Operation && c.IsWaveBad &&
+            c.WaveSide == "CR" && c.Degree == "最大流量が使えない" && c.OperationText == "波形異常" && c.DisplayName == "波形異常（CR・最大流量が使えない）",
+            "WAVEBAD CR FLOW: " + c.DisplayName);
+        Check(As100201PanelCommand.TryParse("ACT:WAVEBAD:BOTH:BOTH", out c) && c.WaveSide == "PC・CR" && c.Degree == "どちらも使えない", "WAVEBAD BOTH");
+        Check(As100201PanelCommand.TryParse("ACT:WAVEBAD:PC:RISE", out c) && c.WaveSide == "PC" && c.Degree == "立ち上がりが使えない", "WAVEBAD PC RISE");
+        foreach (string bad in new[] { "ACT:WAVEBAD", "ACT:WAVEBAD:CR", "ACT:WAVEBAD:XX:FLOW", "ACT:WAVEBAD:CR:MAX", "ACT:WAVEBAD:CR:FLOW:MOVED", "ACT:WAVEBAD:CR:FLOW:X" })
+            Check(!As100201PanelCommand.TryParse(bad, out _), "accepted bad wavebad line: " + bad);
+
+        var (s, ledger, _, _, _) = NewSession(new DateTime(2026, 12, 4, 10, 50, 0), []);
+        var wave = As100201PanelCommand.Parse("ACT:WAVEBAD:CR:FLOW");
+        var undo = As100201PanelCommand.Parse("UNDO");
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:P:CHECK"));
+        s.HandleCommand(As100201PanelCommand.Parse("ACT:NOZZLE:R:CHECK"));
+        s.MeasurementStopped("CR・PC", "CR+PC", "140/0", As100201LearningSession.StopByJudge);
+        s.MeasurementCompleted("CR・PC", "CR+PC", "140/0");
+        Check(s.RecordJudgement(@"C:\fake\SN001\20261204_105619_SN001_CR+PC.xdt", "PC 定格 3.56 〇、CR 定格 5.00 〇"), "judge row");
+        int ops = s.OperationCount, rows = ledger.Rows.Count;
+        Check(s.HandleCommand(wave) == "ACK:ACT:WAVEBAD:CR:FLOW" && ledger.Rows.Count == rows + 2 &&
+            ledger.Rows[^2] is { Kind: As100201LedgerEventKind.Operation, Operation: "波形異常", Side: "CR", Degree: "最大流量が使えない" } &&
+            ledger.Rows[^2].File == @"SN001\20261204_105619_SN001_CR+PC.xdt" && ledger.Rows[^2].Note.StartsWith("人が判断、直前の判定 ") &&
+            ledger.Rows[^2].Note.Contains("CR 定格 5.00 〇") &&
+            ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Operation, Operation: "手順外の手直し", Degree: "始め" } &&
+            s.Reworking && s.ReworkLine() == "REWORK:1" && s.NozzleCheckLine() == "NOZZLECHECK:0:0" && s.OperationCount == ops + 2,
+            "wavebad writes two rows: " + ledger.Rows[^2].Note);
+        // 手直し中は、波形がおかしいも断る(もう始めている)。
+        Check(s.HandleCommand(wave) == "NAK:" + As100201LearningSession.NakReworkingAlready, "wavebad while reworking refused");
+        // 取消は 1 回で 2 行とも(手直し中を解き、①は済んだに戻る)。
+        rows = ledger.Rows.Count;
+        Check(s.HandleCommand(undo) == "ACK:UNDO" && ledger.Rows.Count == rows + 2 &&
+            ledger.Rows[^2] is { Kind: As100201LedgerEventKind.Undo, Operation: "手順外の手直し", Degree: "始め" } &&
+            ledger.Rows[^1] is { Kind: As100201LedgerEventKind.Undo, Operation: "波形異常", Side: "CR", Degree: "最大流量が使えない" } &&
+            !s.Reworking && s.NozzleChecksDone && s.OperationCount == ops, "undo removes both rows");
+        // 判定をしていなくても押せる(備考は「直前の判定なし」)。
+        var (n, nLedger, _, _, _) = NewSession(new DateTime(2026, 12, 4, 11, 0, 0), []);
+        Check(n.HandleCommand(As100201PanelCommand.Parse("ACT:WAVEBAD:PC:RISE")) == "ACK:ACT:WAVEBAD:PC:RISE" &&
+            nLedger.Rows[^2].Note == "人が判断、直前の判定なし" && nLedger.Rows[^2].File == "" && n.Reworking, "wavebad without judge");
+
+        // 学習側: 印より前の CR の流量だけ外す(PC と CR の立ち上がりは使う)。手直しの終えより前・印より後は外さない。
+        var t0 = new DateTime(2026, 12, 4, 10, 0, 0);
+        As100201LedgerRow Row(int minute, As100201LedgerEventKind kind, string operation = "", string degree = "", string side = "", string serial = "SN169") =>
+            new(t0.AddMinutes(minute), kind) { SerialNumber = serial, Operation = operation, Degree = degree, Side = side };
+        var ledgerRows = new List<As100201LedgerRow>
+        {
+            Row(1, As100201LedgerEventKind.Operation, "手順外の手直し", "始め"),
+            Row(2, As100201LedgerEventKind.Operation, "手順外の手直し", "終え"),
+            Row(3, As100201LedgerEventKind.Measurement),
+            Row(5, As100201LedgerEventKind.Operation, "波形異常", "最大流量が使えない", "CR"),
+            Row(6, As100201LedgerEventKind.Operation, "手順外の手直し", "始め"),
+        };
+        var marks = As100201AdviceHistory.WaveBadMarks(ledgerRows, []);
+        var values = new As100201AdviceHistory.MeasurementValues(new(3.9, 3.6, null) { Peak = 3.8 }, new(10.6, 5.0, null) { Peak = 5.3 });
+        var masked = As100201AdviceHistory.MaskWaveBad(values, Row(3, As100201LedgerEventKind.Measurement), marks);
+        Check(marks.Count == 1 && masked.Pc == values.Pc && masked.Cr is { Rise: 10.6, Flow: null, Peak: null }, "mask CR flow");
+        Check(As100201AdviceHistory.MaskWaveBad(values, Row(1, As100201LedgerEventKind.Measurement), marks) == values &&
+              As100201AdviceHistory.MaskWaveBad(values, Row(7, As100201LedgerEventKind.Measurement), marks) == values &&
+              As100201AdviceHistory.MaskWaveBad(values, Row(3, As100201LedgerEventKind.Measurement, serial: "SN170"), marks) == values,
+            "mask only between rework done and the mark, same serial");
+        // Tab5 の取消で取り消した印は使わない。
+        var undone = new List<As100201LedgerRow>(ledgerRows) { Row(7, As100201LedgerEventKind.Undo, "手順外の手直し", "始め"), Row(7, As100201LedgerEventKind.Undo, "波形異常", "最大流量が使えない", "CR") };
+        Check(As100201AdviceHistory.WaveBadMarks(undone, []).Count == 0, "undone mark ignored");
+        // 訂正で印を消す(測定を使わないと同じ訂正)・訂正の取消で戻る。
+        var erase = As100201CorrectionList.UnusedCorrection(t0.AddMinutes(30), ledgerRows[3]);
+        Check(As100201AdviceHistory.WaveBadMarks(ledgerRows, [erase]).Count == 0 &&
+              As100201AdviceHistory.WaveBadMarks(ledgerRows, [erase, As100201CorrectionRow.CancelOf(t0.AddMinutes(31), erase)]).Count == 1, "erase mark by correction");
+        var items = As100201CorrectionList.Build(ledgerRows, [], "SN169");
+        var item = items.Single(i => i.IsWaveBad);
+        Check(item.CanMarkUnused && As100201CorrectionList.Describe(item.Row!) == "波形異常 CR 最大流量が使えない", "correction item for wavebad");
+        // 後から足した印(押し忘れの訂正。側は「方向」の列)。SN169 は 10:57:06 の手直しの始めの前に足す。
+        var missed = As100201CorrectionList.MissedCorrection(t0.AddMinutes(30), ledgerRows[2], "波形異常", "最大流量が使えない", "CR", "", "");
+        var late = As100201AdviceHistory.WaveBadMarks(ledgerRows.Take(3).ToList(), [missed]);
+        Check(late.Count == 1 && late[0] is { Cr: true, Pc: false, Flow: true, Rise: false } && late[0].Covers(ledgerRows[2]) &&
+              As100201CorrectionList.DescribeMissed(missed) == "波形異常 CR 最大流量が使えない", "missed wavebad mark");
+        Pass("wave bad (v26): ACT:WAVEBAD parse, wavebad row + rework start, refused while reworking, one undo removes both, learning masks the chosen side/value before the mark, undo / correction erase, missed mark");
     }
 
     // 版 18(2026-12-02、人の要望と選択): 一時停止。PAUSE は ACK だけで台帳に行を書かない。止めた測定の行の停止のきっかけは「一時停止」。
@@ -1436,7 +1518,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:25";
+        public string HelloReply = "AS100201_PANEL_READY:26";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -1518,7 +1600,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:25";
+        link.HelloReply = "AS100201_PANEL_READY:26";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }

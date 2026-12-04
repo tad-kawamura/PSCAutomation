@@ -40,6 +40,8 @@ internal sealed class As100201LearningSession
     // 操作を記録したとき(ノズルの「見ただけ」と最大流量の「確認した」を除く)・番号を決めたとき・完了で消す。
     // 取り消したら、取り消した記録の前に戻す(As100201UndoTarget.JudgedBefore)。
     private As100201JudgeTally _judged = As100201JudgeTally.None;
+    // 最後に書いた判定の行(版 26。波形異常の行のファイルと備考に使う)。番号を変えたら消す。
+    private As100201LedgerRow? _lastJudge;
 
     private sealed record PendingWrite(string Description, Action Write);
 
@@ -298,6 +300,7 @@ internal sealed class As100201LearningSession
         _nozzleCheckedP = _nozzleCheckedR = null;   // 版 10: 番号を決めたら(続きでも)ノズルの確認から
         _maxFlowChecked = null;                     // 版 14: 最大流量の確認も
         _judged = As100201JudgeTally.None;          // 版 23: 完了の前の判定も
+        _lastJudge = null;                          // 版 26
         bool previousReworking = previous is not null && previous != serial && _reworkStart is not null;
         // 版 19: 手直しの途中で終わっていた番号の続きなら、手直し中から続ける(取り消せる記録にはしない)。
         _reworkStart = history?.ReworkStartRow is As100201LedgerRow reworkRow
@@ -479,6 +482,7 @@ internal sealed class As100201LearningSession
             Note = note
         };
         if (!TryWrite("判定の行", row, out _)) return false;
+        _lastJudge = row;   // 版 26: 「波形がおかしい」の行に、どの判定を不合格にしたかを書く
         Log?.Invoke("判定を台帳に記録：" + note);
         return true;
     }
@@ -529,6 +533,7 @@ internal sealed class As100201LearningSession
         }
         return command.Kind switch
         {
+            As100201PanelCommandKind.Operation when command.IsWaveBad => RecordWaveBad(command),
             As100201PanelCommandKind.Operation => RecordOperation(command),
             As100201PanelCommandKind.Done => RecordDone(command),
             As100201PanelCommandKind.NozzleCancel => RecordNozzleCancel(command),
@@ -540,7 +545,7 @@ internal sealed class As100201LearningSession
     // 始めていないのに「終えた」、始めているのに「始める」も断る。断らないときは null。
     private string? ReworkRefusal(As100201PanelCommand command)
     {
-        if (command.IsReworkStart) return Reworking ? NakReworkingAlready : null;
+        if (command.IsReworkStart || command.IsWaveBad) return Reworking ? NakReworkingAlready : null;   // 版 26: 波形異常も手直しを始める
         if (command.IsReworkDone) return Reworking ? null : NakReworkNotStarted;
         if (!Reworking) return null;
         return command.Kind switch
@@ -669,6 +674,40 @@ internal sealed class As100201LearningSession
         return As100201PanelProtocol.Ack(command);
     }
 
+    // 版 26(2026-12-04、人の要望と選択。SN169): 判定の結果の画面の「波形がおかしい」。波形異常の行を書き、続けて手順外の手直し(始め)の行を書く。
+    // 波形異常の行のファイルは最後の判定の xdt、備考は「人が判断」と直前の判定。取消は 1 回で 2 行とも取り消す(手直しの始めの行に覚える)。
+    // 完了の前の判定は、手直しの始めで今までどおり消える。
+    private string RecordWaveBad(As100201PanelCommand command)
+    {
+        var notes = new List<string> { "人が判断" };
+        if (_lastJudge is As100201LedgerRow judge)
+            notes.Add($"直前の判定 {judge.Time.ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)}（{judge.Note}）");
+        else notes.Add("直前の判定なし");
+        var row = new As100201LedgerRow(_clock(), As100201LedgerEventKind.Operation)
+        {
+            SerialNumber = SerialNumber ?? "",
+            Side = command.WaveSide,
+            Operation = command.OperationText,
+            Degree = command.Degree,
+            File = _lastJudge?.File ?? "",
+            Note = string.Join("、", notes)
+        };
+        if (!TryWrite("波形異常の行", row, out string nak)) return nak;
+        OperationCount++;
+        Log?.Invoke($"操作 {command.DisplayName} を記録（{row.Note}）。続けて手順外の手直しを始めます。");
+        string reply = RecordOperation(As100201PanelCommand.ReworkStartCommand);
+        if (!reply.StartsWith("ACK:", StringComparison.Ordinal))
+        {
+            // 手直しの始めを書けなかった(保存を止めている)。波形異常の行は台帳に残り、取消の対象にはしない(AI の仮決め)。
+            Log?.Invoke("波形異常は記録しましたが、手直しの始めを書けませんでした。再試行のあと、操作の画面の「手順外の手直しを始める」を押してください。");
+            return reply;
+        }
+        // 取消で 2 行とも取り消すよう、手直しの始めの行に波形異常の行を覚える(手直し中の印も同じものに付け替える)。
+        _undoable = _undoable! with { WaveBadRow = row };
+        _reworkStart = _undoable;
+        return As100201PanelProtocol.Ack(command);
+    }
+
     private static bool AligningTapRow(As100201UndoTarget target) => target.Row.Operation == "減磁";
 
     // ノズルの確認を最初からにする操作(版 11 は減磁だけ、2026-12-01 午後から着磁・スペーサーも)。ノズルの操作そのものは除く。
@@ -745,6 +784,7 @@ internal sealed class As100201LearningSession
         _nozzleCheckedP = _nozzleCheckedR = null;   // 版 10
         _maxFlowChecked = null;                     // 版 14
         _judged = As100201JudgeTally.None;          // 版 23
+        _lastJudge = null;                          // 版 26
         Log?.Invoke($"完了を記録：{SerialNumber}（{row.Note}）。次の個体のシリアル番号を PC の画面で入れてください。");
         // 完了したら番号を空にする。次の個体の番号を入れるまで測定・操作を受け付けない(2026-11-26 人の決定)。
         SerialNumber = null;
@@ -781,6 +821,21 @@ internal sealed class As100201LearningSession
         if (!TryWrite("取消の行", row, out string nak)) return nak;
         if (target.IsMeasurement) MeasurementCount--;
         else OperationCount--;
+        // 版 26: 波形異常から始めた手直しは、波形異常の行も取り消す(1 回の取消で 2 行)。
+        if (target.WaveBadRow is As100201LedgerRow waveBad)
+        {
+            var waveUndo = new As100201LedgerRow(_clock(), As100201LedgerEventKind.Undo)
+            {
+                SerialNumber = SerialNumber ?? "",
+                Side = waveBad.Side,
+                Operation = waveBad.Operation,
+                Degree = waveBad.Degree,
+                Note = $"取消の対象: {waveBad.Time.ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)} {waveBad.Operation}（{waveBad.Side}・{waveBad.Degree}）"
+            };
+            // 書けなければ止める(手直しの始めの取消は書けている。再試行のあとに残りを書く)。
+            WriteOrQueue("波形異常の取消の行", waveUndo);
+            OperationCount--;
+        }
         _undoable = null;
         _lastEventIsMeasurement = target.MeasurementBefore;
         // 版 23: 完了の前の判定を、取り消した記録の前に戻す(測定ならその測定で出た判定が消え、操作なら操作で消した判定が戻る)。
@@ -937,6 +992,8 @@ internal sealed record As100201UndoTarget(As100201LedgerRow Row, bool Measuremen
     public As100201UndoTarget? ReopensRework { get; init; }
     // 記録する前の完了の前の判定(版 23)。取り消したらこれに戻す。番号の続きで作った手直しの行などは null(戻さない)。
     public As100201JudgeTally? JudgedBefore { get; init; }
+    // 手直しの始めの前に書いた波形異常の行(版 26)。取り消すとこの行も取り消す。ほかは null。
+    public As100201LedgerRow? WaveBadRow { get; init; }
 
     // パネルの確認とログに出す説明。測定は「10:15:03 PC（2回押し）」、操作は「10:15:03 ノズル P（近づける）」。
     public string Description

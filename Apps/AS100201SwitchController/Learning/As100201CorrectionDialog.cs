@@ -178,6 +178,8 @@ internal sealed class As100201CorrectionDialog : Form
         _thicknessButton.Enabled = item is { CanFixThickness: true };
         _missedButton.Enabled = item is { CanAddMissed: true };
         _unusedButton.Enabled = item is { CanMarkUnused: true };
+        // 版 26: 波形異常の行を選んだら、同じボタンで印を消す(押し間違い用)。
+        _unusedButton.Text = item is { IsWaveBad: true } ? "波形異常の印を消す" : "測定を使わない";
         _cancelButton.Enabled = item?.Cancellable is not null;
     }
 
@@ -233,6 +235,7 @@ internal sealed class As100201CorrectionDialog : Form
         {
             As100201CorrectionKind.Thickness => $"{Hms(row.TargetTime)} {row.Operation} の厚さを 外した {row.RemovedThickness} → 入れた {row.Thickness} に直しました",
             As100201CorrectionKind.Missed => $"{Hms(row.TargetTime)} の後に押し忘れ「{As100201CorrectionList.DescribeMissed(row)}」を足しました",
+            As100201CorrectionKind.Unused when row.TargetOperation == As100201PanelCommand.WaveBadText => $"{Hms(row.TargetTime)} の波形異常の印を消しました",   // 版 26
             As100201CorrectionKind.Unused => $"{Hms(row.TargetTime)} の測定を使わないことにしました",
             _ => "訂正を取り消しました（" + row.Note + "）"
         };
