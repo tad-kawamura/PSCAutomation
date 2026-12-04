@@ -200,6 +200,10 @@
 //   - 押すと選ぶ画面(WAVE_BAD): 上の段で側(PC / CR / 両方)、下の段で学習に使えない値(最大流量・立ち上がり・どちらも)。
 //     側を選ぶまで下の段は押せない。下の段を押すと ACT:WAVEBAD:<側>:<値> を送り、1 画面目(手直し中)へ。「戻る」は結果の画面へ
 //   - PC は波形異常の行と手順外の手直し(始め)を書く。取消は 1 回で 2 行とも。手直し中は「波形がおかしい」を押せない
+//   - 2026-12-04 追記(人の要望と選択。やり取りは変えないので版 26 のまま。SPEC_調整操作の記録.md「①②を飛ばして③へ」):
+//     ①②の画面の右上の流れの表示の「③ 操作を選ぶ」の枠を押せるようにした(白い縁)。押すと確かめの画面(SKIP_CONFIRM)、
+//     「はい、③へ進む」で①②を飛ばして 1 画面目へ(gatesSkipped。PC には送らず、台帳にも残さない)。印は次の操作の記録・
+//     手直しを終えた・①が最初からになった・番号が無くなった・番号を入れ直した(取消のあとでなく LAST: が空になった)ときに下ろす
 //
 // 版 25(2026-12-04、人の要望・承認。SPEC_次の操作の指示.md): 次の操作の指示を下の知らせの帯に出す
 //   - PC は測っている波形から次の操作を決め、ADVICE:<1 行目>|<2 行目> で送る(変わったときと 1 秒ごと。学習モードだけ)
@@ -348,7 +352,8 @@ uint16_t C_BG, C_HEADER, C_TEXT, C_SUBTEXT, C_OP, C_DONE, C_UNDO, C_BACK, C_SELE
 // 2026-12-03: SPACER_WARN(向きと厚さが合わないときの警告。入れた厚さのページと差のページの間に出す)を足した。
 // 版 23: DONE_CONFIRM(判定が合格になっていないときの完了の確認)を足した。
 // 版 26: WAVE_BAD(判定の結果の画面の「波形がおかしい」から。側と使えない値を選ぶ)を足した。
-enum Screen : uint8_t { HOME, OPS, DEMAG, NOZZLE, TAP, SPACER, SPACER_PICK, SPACER_DIFF, SPACER_WARN, UNDO_CONFIRM, RESULT, FLOW_RESULT, DONE_CONFIRM, WAVE_BAD };
+// 2026-12-04: SKIP_CONFIRM(①②の画面の「③」の枠から。①②を飛ばすかの確かめ)を足した。
+enum Screen : uint8_t { HOME, OPS, DEMAG, NOZZLE, TAP, SPACER, SPACER_PICK, SPACER_DIFF, SPACER_WARN, UNDO_CONFIRM, RESULT, FLOW_RESULT, DONE_CONFIRM, WAVE_BAD, SKIP_CONFIRM };
 
 enum ButtonId : uint8_t {
   B_NONE, B_MAG, B_DEMAG, B_NOZ_P, B_NOZ_R, B_SPC_P, B_SPC_R, B_DONE, B_UNDO,
@@ -359,7 +364,8 @@ enum ButtonId : uint8_t {
   B_SPC_FLIP, B_SPC_REPICK_REMOVED, B_SPC_REPICK_INSERTED,  // 向きと厚さが合わないときの警告の画面(2026-12-03)
   B_FORCE_DONE,  // 完了の確認の画面の「それでも完了する」(版 23)
   B_TO_FLOW,     // ①の画面の「最大流量の確認へ進む」(2026-12-03)
-  B_WAVE_BAD, B_WAVE_SIDE, B_WAVE_VALUE   // 版 26: 判定の結果の画面の「波形がおかしい」・側(PC / CR / 両方)・使えない値
+  B_WAVE_BAD, B_WAVE_SIDE, B_WAVE_VALUE,  // 版 26: 判定の結果の画面の「波形がおかしい」・側(PC / CR / 両方)・使えない値
+  B_SKIP_GATES, B_SKIP_YES   // 2026-12-04: ①②の画面の右上の「③」の枠・確かめの画面の「はい、③へ進む」
 };
 
 // 発振器のボタン(版 6)。PHASE:<名前> で送る。位相の値は PC が STATE: で知らせる(PC の画面の位相の欄)。
@@ -463,6 +469,15 @@ bool maxFlowChecked = false;
 // 2026-12-03(人の要望): ①が両方済んだあと、「最大流量の確認へ進む」を押したか。押すまでは①の画面のまま(位置再確認を選べる)。
 // PC には知らせない(パネルだけが覚える)。①が最初からになったとき(NOZZLECHECK で済んでいないに戻ったとき)に下ろす。
 bool flowGateChosen = false;
+// 2026-12-04(人の要望と選択): ①②の画面の右上の「③」の枠から、①②を飛ばして 1 画面目へ進んだか。PC には知らせない
+// (パネルだけが覚える。台帳にも残さない)。次の操作の記録・手直しを終えた・①が最初からになった・番号が無くなった・
+// 番号を入れ直したときに下ろす(clearGatesSkipped)。
+bool gatesSkipped = false;
+// 最後に取消(UNDO)か合わせ始めの取消(ノズル・ちょんちょんの「戻る」の :CANCEL)を送った時刻。PC はどちらでも取り消せる
+// 記録を空にする(LAST:)。LAST: が空になったのがこれらのせいか、番号を入れ直したせいかを見分ける(2026-12-04)。
+unsigned long undoSentAt = 0;
+bool undoSentOnce = false;
+const unsigned long UNDO_LAST_WINDOW_MS = 5000;
 // 版 19: 今の番号が手順外の手直しの途中か(PC が REWORK: で知らせる。届くまでは手直し中でない)。
 bool reworking = false;
 // 版 26: 「波形がおかしい」の選ぶ画面で選んだ側(-1 まだ・0 PC・1 CR・2 両方)。選ぶ画面を開くたびに -1 に戻す。
@@ -689,6 +704,11 @@ void sendCommand(const String& line, Screen next) {
   pendingLine = line;
   pendingAt = millis();
   if (line.startsWith("ACT:")) movedMark = false;   // 印は送れた操作 1 件で使い切る(版 5)
+  // 2026-12-04: 取消・合わせ始めの取消のあとに LAST: が空になっても、①②を飛ばした印を下ろさない(番号の入れ直しと見分ける)。
+  if (line == "UNDO" || line.endsWith(":CANCEL")) {
+    undoSentAt = pendingAt;
+    undoSentOnce = true;
+  }
   if (quietReply(line)) setMessage(MSG_INFO, "", "");
   else setMessage(MSG_INFO, "送りました：" + describe(line), "PC の返事を待っています…");
 }
@@ -702,7 +722,8 @@ void sendOperation(const String& line, Screen next) {
 const char* screenLine() {
   // 版 13: 結果の画面は 1 画面目の上に出すだけ。版 14: 最大流量の確認の結果の画面も(②は 1 画面目の代わり)。
   // 版 26: 波形がおかしいの選ぶ画面も、結果の画面の続きなので HOME。
-  if (screen == HOME || screen == RESULT || screen == FLOW_RESULT || screen == WAVE_BAD) return "HOME";
+  // 2026-12-04: ①②を飛ばすかの確かめの画面も、①②(HOME)の上に出すだけなので HOME。
+  if (screen == HOME || screen == RESULT || screen == FLOW_RESULT || screen == WAVE_BAD || screen == SKIP_CONFIRM) return "HOME";
   if (screen == NOZZLE) return side == 'P' ? "NOZZLE:P" : "NOZZLE:R";
   if (screen == TAP) return "DEMAG:TAP";   // 版 11
   return "SELECT";
@@ -855,9 +876,14 @@ void handleLine(Path from, const String& line) {
     }
     bool changed = !lastRecordKnown || kind != lastRecordKind || text != lastRecordText;
     bool wasMissing = serialMissingShown();
+    char previousKind = lastRecordKind;
     lastRecordKnown = true;
     lastRecordKind = kind;
     lastRecordText = text;
+    // 2026-12-04: ①②を飛ばした印は、番号が無くなったとき(完了・PC のアプリを開き直した)と、番号を入れ直したときに下ろす。
+    // PC は番号を決めると取り消せる記録を空にする(LAST:)。取消・合わせ始めの取消を送った直後に空になったのはそのせいとみて除く。
+    bool emptiedByUndo = undoSentOnce && millis() - undoSentAt < UNDO_LAST_WINDOW_MS;
+    if (kind == 'X' || (kind == 0 && (previousKind == 'M' || previousKind == 'O') && !emptiedByUndo)) clearGatesSkipped();
     if (changed && screen == UNDO_CONFIRM) dirty = true;
     // 番号が入っていない画面(画面いっぱいの案内)に入る・抜けるとき(2026-12-01)。
     bool missing = serialMissingShown();
@@ -885,9 +911,11 @@ void handleLine(Path from, const String& line) {
     nozzleCheckedP = p;
     nozzleCheckedR = r;
     if (!nozzleChecksDone()) flowGateChosen = false;   // 2026-12-03: ①が最初からになったら、②へ進むかを選び直す
+    if (wasDone && !nozzleChecksDone()) clearGatesSkipped();   // 2026-12-04: ①が最初からになったら、飛ばした印も下ろす
     // 版 14: 済んだら次は最大流量の確認(②)。2026-12-03: ②へは「最大流量の確認へ進む」を押してから(それまで位置再確認を選べる)。
+    // 2026-12-04: ①②を飛ばしたあと(再調整からノズルを合わせて①が済んだ)は、②の画面は出ないので「再調整」の案内にする。
     if (!wasDone && nozzleChecksDone() && panelMode == 'L')
-      setMessage(MSG_OK, "ノズルの確認が済みました", maxFlowChecked ? "「再調整」から着磁・減磁・スペーサーに進めます"
+      setMessage(MSG_OK, "ノズルの確認が済みました", maxFlowChecked || gatesSkipped ? "「再調整」から着磁・減磁・スペーサーに進めます"
                                                                      : "確かめ直すなら P 側・R 側を、よければ「最大流量の確認へ進む」を押してください");
     // 版 11: 減磁したとき(2026-12-01 から着磁・スペーサーも。番号を決め直したときも)は PC が確認を最初からにする。1 画面目は確認の画面になる。
     // 完了のあと(番号が無い。LAST:X:)は番号の案内が先に出るので、ここでは知らせない。
@@ -1087,6 +1115,7 @@ void handleLine(Path from, const String& line) {
     }
     if (target.startsWith("ACT:REWORK:DONE")) {
       reworking = false;
+      clearGatesSkipped();   // 2026-12-04: PC は①を最初からにする。①②を飛ばした印も下ろす
       setMessage(MSG_OK, "記録しました：手直しを終えました", "ノズルの確認（①）から始めてください");
       return;
     }
@@ -1097,6 +1126,9 @@ void handleLine(Path from, const String& line) {
     bool failed = (target.startsWith("ACT:NOZZLE:") || target.startsWith("ACT:DEMAG:TAP:")) && target.indexOf(":FAIL") > 0;
     bool resetsChecks = target.startsWith("ACT:MAG") || target.startsWith("ACT:DEMAG:FULL") ||
                         target.startsWith("ACT:DEMAG:TAP:DONE") || target.startsWith("ACT:SPACER:");
+    // 2026-12-04: 着磁・減磁・スペーサー(ちょんちょんの「合わせられない」も)を記録したら、PC は①を最初からにする。
+    // ①②を飛ばした印も下ろす(飛ばすのはその 1 回だけ。人の選択)。
+    if (resetsChecks || target.startsWith("ACT:DEMAG:TAP:FAIL")) clearGatesSkipped();
     String detail = failed ? "着磁・減磁・スペーサーから次の操作を選んでください（記録するとノズルの確認（①）からやり直し）"
                   : resetsChecks && panelMode == 'L' && !nozzleChecksDone() ? "ノズルの確認（①）を P 側・R 側ともやり直してください" : "";
     setMessage(MSG_OK, ((target.startsWith("ACT:NOZZLE:") || target.startsWith("ACT:DEMAG:")) && target.endsWith(":CANCEL") ?"取り消しました：" : "記録しました：") + describe(target),
@@ -1218,6 +1250,8 @@ const int POWER_X = 280;
 // ①ノズルの確認・②最大流量の確認の画面(2026-12-01 人の指摘): 題名 2 行の高さと、右の列の上の流れの表示の高さ。
 const int GATE_TITLE_H = 100;
 const int GATE_STEPS_H = 240;
+const int GATE_STEP_GAP = 10;   // 流れの表示の段と段の間
+const int GATE_STEP_H = (GATE_STEPS_H - GATE_STEP_GAP * 2) / 3;
 // 手順外の手直しの途中の 1 画面目の上の帯の高さ(版 19)と、操作の画面の「手順外の手直しを始める」の高さ。
 const int REWORK_BAND_H = 70;
 const int REWORK_BUTTON_H = 100;
@@ -1263,16 +1297,24 @@ bool nozzleChecksDone() {
 // 版 10: 1 画面目の代わりにノズルの確認の画面を出すか(学習モードで、両方を確かめるまで)。
 // 版 19: 手順外の手直しの途中は出さない(手直しの 1 画面目を出す)。
 // 2026-12-03(人の要望): 両方済んでも、②がまだで「最大流量の確認へ進む」を押すまでは出す(位置再確認か②かを選ぶ)。
+// 2026-12-04(人の要望と選択): 右上の「③」の枠から①②を飛ばしたら出さない(gatesSkipped)。
 bool nozzleGateShown() {
   return panelMode == 'L' && screen == HOME && (!nozzleChecksDone() || (!maxFlowChecked && !flowGateChosen)) &&
-         !serialMissingShown() && !reworking;
+         !serialMissingShown() && !reworking && !gatesSkipped;
+}
+
+// 2026-12-04: ①②を飛ばした印を下ろす(次に 1 画面目を出すとき、①から。①が済んでいて②がまだなら①の選ぶ画面から)。
+void clearGatesSkipped() {
+  if (!gatesSkipped) return;
+  gatesSkipped = false;
+  dirty = true;
 }
 
 // 版 14: 1 画面目の代わりに最大流量の確認(②)を出すか(学習モードで、①が両方済み、②がまだのとき)。
 // 2026-12-03: ①の画面で「最大流量の確認へ進む」を押してから(flowGateChosen)。
 bool maxFlowGateShown() {
   return panelMode == 'L' && screen == HOME && nozzleChecksDone() && !maxFlowChecked && flowGateChosen && !serialMissingShown() &&
-         !reworking;
+         !reworking && !gatesSkipped;   // 2026-12-04: ①②を飛ばしたら出さない
 }
 
 // 版 21: ②で、その側(0 PC・1 CR)の最大流量を読めたか(済み)。
@@ -1301,8 +1343,9 @@ bool measurementReadable() {
 
 // 版 10: ノズルの画面から戻る先(確かめる前は確認の画面 = 1 画面目、済んだあとは操作の画面)。
 // 2026-12-03: ①で両方済んだあとの位置再確認(②へ進む前)からは①へ戻る。
+// 2026-12-04: ①②を飛ばしたあと(再調整からノズルへ)は、②が済んだあとと同じく操作の画面へ。
 Screen nozzleReturnScreen() {
-  return nozzleChecksDone() && (maxFlowChecked || flowGateChosen) ? OPS : HOME;
+  return gatesSkipped || (nozzleChecksDone() && (maxFlowChecked || flowGateChosen)) ? OPS : HOME;
 }
 
 void addButton(int x, int y, int w, int h, ButtonId id, const char* label, uint16_t color, bool selected = false, int value = -1) {
@@ -1369,6 +1412,7 @@ void layoutButtons() {
     addButton(GAP + cw + GAP, contentTop, cw, h, B_NOZ_R, nozzleCheckedR ? "R 側 確認済み\nノズル位置再確認" : "ノズル R 側\nの確認",
               nozzleCheckedR ? C_DONE : C_OP);
     if (both) addButton(GAP, contentTop + h + GAP, leftW, bottom - contentTop - h - GAP, B_TO_FLOW, "最大流量の確認へ進む", C_OP);
+    addButton(rightX, top + (GATE_STEP_H + GATE_STEP_GAP) * 2, rightW, GATE_STEP_H, B_SKIP_GATES, "③ 操作を選ぶ", C_UNSELECTED);   // 2026-12-04
     addButton(rightX, top + GATE_STEPS_H + GAP, rightW, bottom - top - GATE_STEPS_H - GAP, B_UNDO, "取消", C_UNDO);
     return;
   }
@@ -1397,6 +1441,7 @@ void layoutButtons() {
     }
     addButton(GAP, y2, cw, ch, B_FLOW_DONE, "最大流量を\n確認した", C_DONE);
     addButton(GAP + cw + GAP, y2, leftW - cw - GAP, ch, B_REMEASURE, "測り直す", C_BACK);
+    addButton(rightX, top + (GATE_STEP_H + GATE_STEP_GAP) * 2, rightW, GATE_STEP_H, B_SKIP_GATES, "③ 操作を選ぶ", C_UNSELECTED);   // 2026-12-04
     addButton(rightX, top + GATE_STEPS_H + GAP, rightW, bottom - top - GATE_STEPS_H - GAP, B_UNDO, "取消", C_UNDO);
     return;
   }
@@ -1583,6 +1628,12 @@ void layoutButtons() {
     int h = 220;
     addButton(GAP, bottom - h, cw, h, B_YES, lastRecordKind == 'M' ? "はい、使わない" : "はい、取り消す", C_YES);
     addButton(GAP + cw + GAP, bottom - h, cw, h, B_NO, "いいえ", C_BACK);
+  } else if (screen == SKIP_CONFIRM) {
+    // 2026-12-04: ①②を飛ばすかの確かめ。「はい、③へ進む」で 1 画面目へ、「いいえ」と右の列の「戻る」は①②の画面へ(どれも送らない)。
+    int cw = (leftW - GAP) / 2;
+    int h = 220;
+    addButton(GAP, bottom - h, cw, h, B_SKIP_YES, "はい、③へ進む", C_YES);
+    addButton(GAP + cw + GAP, bottom - h, cw, h, B_NO, "いいえ", C_BACK);
   } else if (screen == DONE_CONFIRM) {
     // 版 23: 下の段に横長の「それでも完了する」。右の列の「戻る」は 1 画面目へ(何も送らない)。
     // 確認の画面を開いたあとに合格がそろったら(判定の結果が遅れて届いた)、そのまま「完了する」(DONE)。
@@ -1598,6 +1649,7 @@ bool buttonEnabled(const Button& b) {
   bool sends = !(b.id == B_NO || b.id == B_UP || b.id == B_DOWN || b.id == B_TAB || b.id == B_THICK || b.id == B_MOVED ||
                  b.id == B_CLOSE || b.id == B_SPC_FLIP || b.id == B_SPC_REPICK_REMOVED || b.id == B_SPC_REPICK_INSERTED ||
                  b.id == B_WAVE_BAD || b.id == B_WAVE_SIDE ||   // 版 26: 選ぶ画面へ進む・側を選ぶだけ(送らない)
+                 b.id == B_SKIP_GATES || b.id == B_SKIP_YES ||  // 2026-12-04: ①②を飛ばす(パネルだけ。送らない)
                  (b.id == B_BACK && !aligningScreen()) ||
                  // 版 22: 外す差のページの差・測っていないは、入れる厚さのページへ進むだけ(送らない)。
                  (screen == SPACER_DIFF && spacerDiffRemoved && (b.id == B_DIFF || b.id == B_NOT_MEASURED)));
@@ -1650,6 +1702,18 @@ void drawButton(const Button& b) {
   if (doneSide >= 0) {
     bg = flowLiveLevels[doneSide] == 'M' ? C_MSG_OK : C_MSG_WARN;
     fg = C_TEXT;
+  }
+  // 2026-12-04: ①②の画面の右上の「③」の枠。流れの表示(drawGateSteps)と同じ形・文字で描き、押せることが分かるよう白い縁を付ける。
+  if (b.id == B_SKIP_GATES) {
+    M5.Display.fillRoundRect(b.x, b.y, b.w, b.h, 14, pressed ? C_PRESSED : C_UNSELECTED);
+    M5.Display.drawRoundRect(b.x, b.y, b.w, b.h, 14, TFT_WHITE);
+    M5.Display.drawRoundRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2, 13, TFT_WHITE);
+    M5.Display.setTextDatum(middle_center);
+    M5.Display.setTextColor(pressed ? TFT_BLACK : C_SUBTEXT);
+    drawFittedString(b.label, &fonts::lgfxJapanGothicP_32, 1.0f, b.x + b.w / 2, b.y + b.h / 2, b.w - 20);
+    M5.Display.setTextDatum(middle_left);
+    M5.Display.setTextColor(C_TEXT);
+    return;
   }
   M5.Display.fillRoundRect(b.x, b.y, b.w, b.h, 18, bg);
   if (b.selected) M5.Display.drawRoundRect(b.x, b.y, b.w, b.h, 18, TFT_WHITE);
@@ -1854,16 +1918,16 @@ void drawGateTitle(const String& first, const String& second) {
 
 // 右の列の上に、番号ごとの流れ(① ノズルの確認 → ② 最大流量の確認 → ③ 操作を選ぶ)と今いる所を出す(2026-12-01)。
 // current: 今いる段(1 か 2)。済んだ段は緑で「済」、今の段は黄色、まだの段は暗い色。
+// 2026-12-04: ③は押せる枠(B_SKIP_GATES。①②を飛ばす)にしたので、ここでは①②だけ描く(③は drawButton が描く)。
 void drawGateSteps(int current) {
   const int W = M5.Display.width();
   const int x = W - GAP - 300;
   const int top = HEADER_H + GAP;
-  const int stepGap = 10;
-  const int h = (GATE_STEPS_H - stepGap * 2) / 3;
-  const char* labels[3] = {"① ノズルの確認", "② 最大流量の確認", "③ 操作を選ぶ"};
-  for (int i = 0; i < 3; ++i) {
+  const int h = GATE_STEP_H;
+  const char* labels[2] = {"① ノズルの確認", "② 最大流量の確認"};
+  for (int i = 0; i < 2; ++i) {
     int step = i + 1;
-    int y = top + (h + stepGap) * i;
+    int y = top + (h + GATE_STEP_GAP) * i;
     bool done = step < current, now = step == current;
     uint16_t bg = done ? C_DONE : now ? C_SELECTED : C_UNSELECTED;
     M5.Display.fillRoundRect(x, y, 300, h, 14, bg);
@@ -2032,6 +2096,8 @@ void drawScreen() {
     drawSpacerWarning();
   } else if (screen == DONE_CONFIRM) {
     drawDoneConfirm();
+  } else if (screen == SKIP_CONFIRM) {
+    drawSkipConfirm();   // 2026-12-04
   } else if (screen == UNDO_CONFIRM) {
     drawTitle("取消");
     M5.Display.setFont(&fonts::lgfxJapanGothicP_40);
@@ -2165,6 +2231,23 @@ void drawDoneConfirm() {
                    &fonts::lgfxJapanGothicP_28, 1.0f, GAP, lineY + 10, leftW);
 }
 
+// ①②を飛ばすかの確かめの画面(2026-12-04、人の要望と選択)。①が済んでいれば②だけを飛ばすと言う。
+void drawSkipConfirm() {
+  drawTitle("①②を飛ばす");
+  const int leftW = M5.Display.width() - GAP - 300 - GAP - GAP;
+  // 下の「はい」「いいえ」(高さ 220。上端は y = 370)に重ならないよう、文は 200〜350 に収める(画面の高さ 720)。
+  int y = HEADER_H + GAP + 100;
+  M5.Display.setTextDatum(middle_left);
+  M5.Display.setTextColor(C_TEXT);
+  drawFittedString(nozzleChecksDone() ? "②最大流量の確認を飛ばして、" : "①ノズルの確認と②最大流量の確認を飛ばして、",
+                   &fonts::lgfxJapanGothicP_40, 1.0f, GAP, y, leftW);
+  drawFittedString("1 画面目（③）へ進みますか", &fonts::lgfxJapanGothicP_40, 1.0f, GAP, y + 50, leftW);
+  M5.Display.setTextColor(C_SUBTEXT);
+  drawFittedString("台帳には残りません。着磁・減磁・スペーサーを記録すると、", &fonts::lgfxJapanGothicP_28, 1.0f, GAP, y + 100, leftW);
+  drawFittedString("今までどおりノズルの確認（①）からに戻ります", &fonts::lgfxJapanGothicP_28, 1.0f, GAP, y + 135, leftW);
+  M5.Display.setTextColor(C_TEXT);
+}
+
 void drawSpacerWarning() {
   if (spacerIndex < 0 || removedIndex < 0) return;
   const int leftW = M5.Display.width() - GAP - 300 - GAP - GAP;
@@ -2279,6 +2362,15 @@ void activate(const Button& b) {
       sendCommand(String("ACT:WAVEBAD:") + WAVE_SIDE_CODES[waveSide] + ":" + WAVE_VALUE_CODES[b.value], HOME);
       break;
     // ①の画面の「最大流量の確認へ進む」(2026-12-03)。PC には送らない(②も画面の位置は HOME のまま)。
+    // 2026-12-04(人の要望と選択): ①②の画面の右上の「③」の枠 → 確かめの画面。「はい、③へ進む」で①②を飛ばして 1 画面目へ。
+    // どちらも PC には送らない(パネルだけが覚える。台帳にも残さない)。
+    case B_SKIP_GATES: screen = SKIP_CONFIRM; break;
+    case B_SKIP_YES:
+      gatesSkipped = true;
+      screen = HOME;
+      setMessage(MSG_OK, "①②を飛ばしました",
+                 "着磁・減磁・スペーサーを記録すると、ノズルの確認（①）からに戻ります");
+      break;
     case B_TO_FLOW:
       flowGateChosen = true;
       setMessage(MSG_OK, "最大流量を確かめてください", "PC・CR の位相2 を続けて測ります");
