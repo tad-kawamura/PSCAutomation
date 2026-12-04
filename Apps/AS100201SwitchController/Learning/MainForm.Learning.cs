@@ -62,6 +62,7 @@ internal sealed partial class MainForm : Form
         };
         _learning.Log += AppendLog;
         InitializeLiveCapture();
+        InitializeAdvice(directory);   // 次の操作の指示(版 25、2026-12-04)
         AppendLog("学習モードで起動しました。タッチパネルの操作を記録し、測定のたびに xdt と台帳を保存します。");
         AppendLog($"学習モードの保存先：{directory}（台帳 {LedgerFileName}、xdt はシリアル番号のフォルダー SN145\\yyyyMMdd_HHmmss_SN145_側.xdt）");
         BackupLedger("起動");

@@ -856,7 +856,11 @@ internal sealed class As100201LearningSession
     {
         EnsureSaveDirectory();
         _ledger.Append(row);
+        RowAppended?.Invoke(row);
     }
+
+    // 台帳に 1 行書けた(次の操作の指示の突き合わせに使う。2026-12-04)。
+    public event Action<As100201LedgerRow>? RowAppended;
 
     private void EnsureSaveDirectory()
     {

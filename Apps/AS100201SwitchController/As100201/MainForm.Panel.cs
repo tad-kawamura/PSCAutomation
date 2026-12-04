@@ -110,6 +110,8 @@ internal sealed partial class MainForm : Form
         _panel.TrySend(_learning.ReworkLine());
         // 完了の前の判定が合格か(版 23)。同じ時に送る。
         _panel.TrySend(_learning.JudgeOkLine());
+        // 次の操作の指示(版 25)。同じ時に送る(変わったときは UpdateAdvice がすぐ送る)。
+        SendAdvice(force: true);
     }
 
     // 接続確認(版 6 からは Arduino を探さないので、ほかの確認と重ならない)。失敗理由を返す。

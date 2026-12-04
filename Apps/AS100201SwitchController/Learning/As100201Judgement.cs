@@ -178,7 +178,7 @@ internal sealed record As100201MaxFlowResult(As100201MaxFlowItem Pc, As100201Max
 internal readonly record struct As100201JudgeSegment(bool Pc, bool Dc, long Start, bool Skip = false);
 
 // 判定の計算(機器なしで確かめられるよう、電流と流量の配列だけを受け取る)。
-internal static class As100201Judgement
+internal static partial class As100201Judgement
 {
     public const string NotMeasured = "測っていない";
     public const string NotReached = "30mA まで届いていない";

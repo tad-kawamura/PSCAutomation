@@ -61,7 +61,9 @@ internal sealed class As100201PanelProtocol : IDisposable
     //   「バルブを動かす」→「再調整」の改名とスペーサーの厚さの絞り込み(Tab5 の画面だけ)もこの版で入れる。
     // 版 24(2026-12-03、人の要望と選択): 再調整の画面(操作の画面)に「測り直す」。REMEASURE:OPS を送り、PC は止める前の位相で出し直して
     //   測り始める。Tab5 は 1 画面目へ。
-    public const int PanelVersion = 24;
+    // 版 25(2026-12-04、人の要望・承認。SPEC_次の操作の指示.md): 次の操作の指示 ADVICE:<1 行目>|<2 行目> を送る。Tab5 は下の知らせの
+    //   帯にいつも出し、PC と切れたときだけ今の赤い知らせに替える。学習モードだけ。
+    public const int PanelVersion = 25;
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null
@@ -146,6 +148,11 @@ internal sealed class As100201PanelProtocol : IDisposable
     // Tab5 は 1 のあいだ 1 画面目に「手直し中（手順外）」を出し、「バルブを動かす」の所を「手直しを終えた」にし、完了を押せなくする。
     public const string ReworkPrefix = "REWORK:";
     public static string Rework(bool reworking) => ReworkPrefix + (reworking ? 1 : 0);
+
+    // 次の操作の指示(版 25)。ADVICE:<1 行目>|<2 行目>。区切りの | と改行は文から除く。
+    public const string AdvicePrefix = "ADVICE:";
+    public static string Advice(string title, string detail) => AdvicePrefix + CleanAdvice(title) + "|" + CleanAdvice(detail);
+    private static string CleanAdvice(string text) => text.Replace("|", "/").Replace("\r", "").Replace("\n", " ");
 
     // 後から分かった知らせ(版 6。測り始められなかった、など)。MSG:E:<文>(異常)/ MSG:W:<文>(注意)/ MSG:I:<文>。
     public static string Message(char kind, string text) => $"MSG:{kind}:{text}";

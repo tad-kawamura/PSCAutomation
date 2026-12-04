@@ -215,6 +215,8 @@ internal sealed partial class MainForm : Form
             if (line.StartsWith(As100201PanelProtocol.StatePrefix, StringComparison.Ordinal)) return;
             // ノズルの確認の済み(版 10)も 1 秒ごとに届く。代わりのパネルは確認の画面を持たないので出さない。
             if (line.StartsWith(As100201PanelProtocol.NozzleCheckPrefix, StringComparison.Ordinal)) return;
+            // 次の操作の指示(版 25)も 1 秒ごとに届く。変わったときは PC のログに「次の操作の指示：」で出るので、ここでは出さない。
+            if (line.StartsWith(As100201PanelProtocol.AdvicePrefix, StringComparison.Ordinal)) return;
             if (line.StartsWith(As100201PanelProtocol.LastPrefix, StringComparison.Ordinal))
             {
                 // 直前の記録は 1 秒ごとに届くので、ログには出さず、変わったときだけ表示を書き換える。

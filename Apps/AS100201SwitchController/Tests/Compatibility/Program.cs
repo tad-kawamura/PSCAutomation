@@ -55,6 +55,43 @@ internal static class Program
             return 0;
         }
 
+        // 次の操作の指示(版 25)を、保存済みの台帳と xdt で出してみる(2026-12-04)。学習データのフォルダーには何も書かない。
+        //   AS100201.RegressionTests.exe --advice <学習データのフォルダー>
+        if (args.Length == 2 && args[0] == "--advice")
+        {
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
+            string folder = args[1];
+            var rows = new As100201CsvLedger(Path.Combine(folder, "調整記録.csv")).ReadRows();
+            var corrections = new As100201CorrectionFile(Path.Combine(folder, As100201CorrectionFile.FileName)).ReadRows();
+            var settings = As100201AdviceSettings.Defaults;
+            int readCount = 0, failed = 0;
+            var decisions = new List<(As100201LedgerRow Row, As100201AdviceDecision Decision)>();
+            As100201AdviceHistory.MeasurementValues? Read(string file, IReadOnlyList<As100201JudgeSegment> segments)
+            {
+                try
+                {
+                    var (pc, cr) = As100201Judgement.ReadAdviceXdt(Path.Combine(folder, file), segments, new As100201JudgeSettings());
+                    readCount++;
+                    return new(pc, cr);
+                }
+                catch (Exception ex)
+                {
+                    failed++;
+                    Console.WriteLine($"読めない：{file}（{ex.Message}）");
+                    return null;
+                }
+            }
+            var examples = As100201AdviceHistory.Build(rows, corrections, Read, settings,
+                (serial, decision, label) => Console.WriteLine($"{serial}\t{(int)decision.Scene}\t{label}\t{decision.Values}\t{decision.Text}"));
+            Console.WriteLine($"測定 {readCount} 本を読んだ（読めない {failed} 本）、数えた調整操作 {examples.Total} 件");
+            foreach (var scene in Enum.GetValues<As100201AdviceScene>())
+            {
+                if (examples.Count(scene) == 0) continue;
+                Console.WriteLine($"場面 {(int)scene} {scene}: {examples.Describe(scene, settings.FewExamples)}");
+            }
+            return 0;
+        }
+
         GeneratorChecks().GetAwaiter().GetResult();
         LoggerChecks();
         ProtocolAndLogChecks();
@@ -67,6 +104,8 @@ internal static class Program
         FastForwardChecks.Run();
         // 記録の訂正(2026-12-03 承認)。CorrectionChecks.cs の 2 グループ。訂正の窓を作るので、await の後に置く。
         CorrectionChecks.Run();
+        // 次の操作の指示(2026-12-04 承認。版 25)。AdviceChecks.cs の 4 グループ。
+        AdviceChecks.Run();
         Console.WriteLine($"All {_passed} compatibility groups passed. No device or LOGGER application was opened.");
         return 0;
     }

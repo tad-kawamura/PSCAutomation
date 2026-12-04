@@ -98,6 +98,7 @@ internal sealed partial class MainForm : Form
         _closing = true;
         ++_waveformRequestVersion;
         _panelSequenceCancel?.Cancel();
+        StopAdvice();   // 次の操作の指示の過去の例の読み込みを止める(2026-12-04)
         StopPcDelayObservation();
         _readyHeartbeat.Stop();
         _readyHeartbeat.Dispose();

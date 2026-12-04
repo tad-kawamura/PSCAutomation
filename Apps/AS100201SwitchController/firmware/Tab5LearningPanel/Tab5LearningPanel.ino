@@ -195,8 +195,15 @@
 //     PC はアプリの画面を前に出し、番号の欄に入力先を移す(アプリが LOGGER などの後ろにいて、マウスで前に出す手間があったため)。
 //     この行を知らない古いアプリは異常ログに残すだけ、古いスケッチは送らないだけで、どの組み合わせでも困らないので版は変えない
 //
+// 版 25(2026-12-04、人の要望・承認。SPEC_次の操作の指示.md): 次の操作の指示を下の知らせの帯に出す
+//   - PC は測っている波形から次の操作を決め、ADVICE:<1 行目>|<2 行目> で送る(変わったときと 1 秒ごと。学習モードだけ)
+//   - 下の帯は、ふだんは指示(紺の地。1 行目が指示、2 行目が過去の例か読めている値)。PC と切れたとき・返事が無いときは、
+//     今までどおりの赤・黄土色の知らせ(つながり直すまで)。「記録しました」・断られた理由などの知らせは今までどおり出し、
+//     3 秒たったら指示に戻す(人の写真と指示「指示は常にここ、接続エラーのときは今の状態」)
+//   - 切れている間は古い指示を出さない(切れたら指示を消し、つながり直して次の ADVICE: で出す)
+//
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
-//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:24 を返す(この道が今の道になる)
+//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:25 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
@@ -226,6 +233,7 @@
 //   パネル → PC  REMEASURE:OPS(版 24。再調整の画面の「測り直す」。PC は止める前の位相で測り始める)
 //   PC → パネル  JUDGE:<…>(版 13)/ MAXFLOW:<…>(版 14)  判定・最大流量の確認の結果
 //   パネル → PC  JUDGE(版 13)/ ACT:MAXFLOW:DONE(版 14)
+//   PC → パネル  ADVICE:<1 行目>|<2 行目>  次の操作の指示(版 25)。変わったときと、NOZZLECHECK: と同じ時に届く。空なら指示なし
 //   Arduino 向けの AS100201_PING や知らない行は無視する。
 //
 // Arduino IDE の設定(ツール メニュー):
@@ -241,7 +249,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:24";  // 版 24。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:25";  // 版 25。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -321,7 +329,7 @@ const bool FLIP_LANDSCAPE = false;
 // ---- 色 ----------------------------------------------------------------
 uint16_t C_BG, C_HEADER, C_TEXT, C_SUBTEXT, C_OP, C_DONE, C_UNDO, C_BACK, C_SELECTED, C_UNSELECTED,
     C_DISABLED, C_DISABLED_TEXT, C_PRESSED, C_YES, C_MSG_INFO, C_MSG_OK, C_MSG_WARN, C_MSG_ERROR, C_MSG_WARN_TEXT,
-    C_PC, C_CR, C_VALVE, C_PICK_OUT, C_REWORK;
+    C_PC, C_CR, C_VALVE, C_PICK_OUT, C_REWORK, C_ADVICE, C_ADVICE_TEXT;
 
 // ---- 画面とボタン -------------------------------------------------------
 // 版 6: OPS(操作の画面)を足し、NOZZLE はノズルの立ち上がりを合わせる画面にした。
@@ -466,6 +474,14 @@ enum MessageKind : uint8_t { MSG_INFO, MSG_OK, MSG_WARN, MSG_ERROR };
 MessageKind messageKind = MSG_INFO;
 String messageTitle = "起動しました";
 String messageDetail = "PC のアプリで「学習モード」を選ぶと、つながります";
+// 版 25: 知らせを出した時刻と、つながり直すまで残す知らせ(切れた・返事が無い)か。残さない知らせは ADVICE_AFTER_MS で指示に戻す。
+unsigned long messageAt = 0;
+bool messageSticky = false;
+// 版 25: PC から届いた次の操作の指示(ADVICE:)。空なら指示なし(今までどおり知らせだけ)。
+String adviceTitle;
+String adviceDetail;
+const unsigned long ADVICE_AFTER_MS = 3000;
+bool messageExpiredDrawn = false;   // 3 秒たって指示に戻す描き直しを済ませたか
 
 bool dirty = true;
 unsigned long frameSequence = 0;
@@ -555,7 +571,22 @@ void setMessage(MessageKind kind, const String& title, const String& detail) {
   messageKind = kind;
   messageTitle = title;
   messageDetail = detail;
+  messageAt = millis();
+  messageExpiredDrawn = false;
+  messageSticky = false;
   dirty = true;
+}
+
+// つながり直す(か次の知らせが来る)まで残す知らせ(版 25。PC と切れた・返事が無い)。指示に戻さない。
+void setStickyMessage(MessageKind kind, const String& title, const String& detail) {
+  setMessage(kind, title, detail);
+  messageSticky = true;
+}
+
+// 下の帯に指示を出すか(版 25)。PC とつながっていて指示があり、残す知らせが無く、知らせが無いか出してから 3 秒たったとき。
+bool adviceShown() {
+  if (currentPath == PATH_NONE || adviceTitle.length() == 0 || messageSticky) return false;
+  return messageTitle.length() == 0 || millis() - messageAt >= ADVICE_AFTER_MS;
 }
 
 // 断られた理由を下の帯に大きく出す(版 7、2026-11-27 人の指摘。「記録できませんでした：ノズル P 側（合わせ始め）」のように
@@ -877,6 +908,18 @@ void handleLine(Path from, const String& line) {
     if (screen == HOME || screen == DONE_CONFIRM) dirty = true;
     return;
   }
+  if (line.startsWith("ADVICE:")) {
+    // 次の操作の指示(版 25)。ADVICE:<1 行目>|<2 行目>。| が無ければ 1 行目だけ。
+    String rest = line.substring(7);
+    int bar = rest.indexOf('|');
+    String title = bar < 0 ? rest : rest.substring(0, bar);
+    String detail = bar < 0 ? String("") : rest.substring(bar + 1);
+    if (title == adviceTitle && detail == adviceDetail) return;
+    adviceTitle = title;
+    adviceDetail = detail;
+    if (footerShown()) dirty = true;
+    return;
+  }
   if (line.startsWith("MAXFLOWLIVE:")) {
     // ②で今の測定の間に読んだ最大流量(版 21)。MAXFLOWLIVE:<PC>;<CR>。項目は「-」か <H|M|L|N>|<短い文>。形が違えば無視する。
     String rest = line.substring(12);
@@ -1125,14 +1168,17 @@ void readWifi() {
 void pathLost(Path path) {
   currentPath = PATH_NONE;
   lostShown = true;
+  // 版 25: 切れている間は古い指示を出さない(つながり直したら PC が 1 秒以内に送り直す)。
+  adviceTitle = "";
+  adviceDetail = "";
   const char* detail = path == PATH_USB
       ? "USB ケーブルを確かめてください（Wi-Fi がつながっていれば、PC が自動で切り替えます）"
       : "PC の Wi-Fi 子機が抜けていないか・距離を確かめてください（USB ケーブルを挿せば USB でつながります）";
   if (pendingLine.length()) {
-    setMessage(MSG_WARN, "PC と切れました：" + describe(pendingLine), "記録されたか PC のアプリの画面で確かめてください");
+    setStickyMessage(MSG_WARN, "PC と切れました：" + describe(pendingLine), "記録されたか PC のアプリの画面で確かめてください");
     pendingLine = "";
   } else {
-    setMessage(MSG_ERROR, String("PC と切れました（") + pathName(path) + "）", detail);
+    setStickyMessage(MSG_ERROR, String("PC と切れました（") + pathName(path) + "）", detail);
   }
   dirty = true;
 }
@@ -1651,6 +1697,22 @@ void drawHeader() {
 void drawFooter() {
   const int W = M5.Display.width();
   const int H = M5.Display.height();
+  if (adviceShown()) {
+    // 版 25: 次の操作の指示。1 行目が指示(大きく)、2 行目が過去の例か読めている値。
+    M5.Display.fillRect(0, H - FOOTER_H, W, FOOTER_H, C_ADVICE);
+    M5.Display.setTextColor(C_TEXT);
+    M5.Display.setTextDatum(middle_left);
+    const int maxW = W - GAP * 2;
+    if (adviceDetail.length() == 0) {
+      drawFittedString(adviceTitle, &fonts::lgfxJapanGothicP_40, 1.0f, GAP, H - FOOTER_H / 2, maxW);
+      return;
+    }
+    drawFittedString(adviceTitle, &fonts::lgfxJapanGothicP_40, 1.0f, GAP, H - FOOTER_H + 32, maxW);
+    M5.Display.setTextColor(C_ADVICE_TEXT);
+    drawFittedString(adviceDetail, &fonts::lgfxJapanGothicP_28, 1.0f, GAP, H - FOOTER_H + 82, maxW);
+    M5.Display.setTextColor(C_TEXT);
+    return;
+  }
   uint16_t bg = messageKind == MSG_OK ? C_MSG_OK : messageKind == MSG_WARN ? C_MSG_WARN
               : messageKind == MSG_ERROR ? C_MSG_ERROR : C_MSG_INFO;
   M5.Display.fillRect(0, H - FOOTER_H, W, FOOTER_H, bg);
@@ -2339,6 +2401,9 @@ void setupColors() {
   C_PICK_OUT = d.color565(0x9A, 0x63, 0x00);
   // 手順外の手直し(版 19)。ほかの操作の青と分ける茶色。手直し中の帯も同じ色。
   C_REWORK = d.color565(0x8A, 0x4B, 0x2A);
+  // 次の操作の指示の帯(版 25)。知らせの色(緑・黄土・赤・灰)と見分ける紺。2 行目は少し落とした水色。
+  C_ADVICE = d.color565(0x1E, 0x3A, 0x8A);
+  C_ADVICE_TEXT = d.color565(0xC8, 0xD8, 0xF5);
 }
 
 // 無線用チップ ESP32-C6 の電源を切って入れ直す(WIFI_CHIP_POWER_* の説明)。WiFi を始める前に 1 回だけ呼ぶ。
@@ -2445,7 +2510,7 @@ void loop() {
   }
 
   if (pendingLine.length() && now - pendingAt >= REPLY_TIMEOUT_MS) {
-    setMessage(MSG_WARN, "PC から返事がありません：" + describe(pendingLine), "記録されたか PC のアプリの画面で確かめてください（自動では送り直しません）");
+    setStickyMessage(MSG_WARN, "PC から返事がありません：" + describe(pendingLine), "記録されたか PC のアプリの画面で確かめてください（自動では送り直しません）");
     pendingLine = "";
   }
 
@@ -2460,6 +2525,11 @@ void loop() {
   if (!dimmed && pressedIndex < 0 && now - lastTouchAt >= DIM_AFTER_MS) {
     dimmed = true;
     M5.Display.setBrightness(DIM_BRIGHTNESS);
+  }
+  // 版 25: 知らせを出してから 3 秒たったら、指示に戻すために 1 回描き直す。
+  if (!messageExpiredDrawn && messageTitle.length() && !messageSticky && now - messageAt >= ADVICE_AFTER_MS) {
+    messageExpiredDrawn = true;
+    if (adviceTitle.length() && footerShown()) dirty = true;
   }
   if (dirty && pressedIndex < 0) drawScreen();
   delay(5);

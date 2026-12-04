@@ -243,7 +243,9 @@ internal static class LearningChecks
         // 版 22(2026-12-03、外したスペーサーの表示との差。ACT:SPACER が 8 つに)。版 21 までのスケッチは書き込み直しを求める。
         // 版 23(2026-12-03、完了は判定が合格になってから。JUDGEOK: と DONE:FORCE)。版 22 までのスケッチは書き込み直しを求める。
         // 版 24(2026-12-03、再調整の画面の測り直す。REMEASURE:OPS)。版 23 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:24") is null, "panel version 24 rejected");
+        // 版 25(2026-12-04、次の操作の指示 ADVICE:)。版 24 までのスケッチは書き込み直しを求める。
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:25") is null, "panel version 25 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:24")?.Contains("版 24") == true, "panel version 24 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:23")?.Contains("版 23") == true, "panel version 23 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:22")?.Contains("版 22") == true, "panel version 22 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:21")?.Contains("版 21") == true, "panel version 21 accepted");
@@ -698,7 +700,7 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE", out var c) && c.Kind == As100201PanelCommandKind.MaxFlowCheck &&
             c.Operation == As100201Operation.MaxFlow && c.DisplayName == "最大流量を確認した" &&
             !As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE:MOVED", out _) && !As100201PanelCommand.TryParse("ACT:MAXFLOW:START", out _), "MAXFLOW line");
-        Check(As100201PanelProtocol.PanelVersion == 24 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 24");
+        Check(As100201PanelProtocol.PanelVersion == 25 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 25");
 
         // 高い・合う・低い: 判定と同じ模擬の波形(PC +30 mA で 3.90、CR -30 mA で 5.13〜5.14 L/min)。
         var current = new List<double>();
@@ -1434,7 +1436,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:24";
+        public string HelloReply = "AS100201_PANEL_READY:25";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -1516,7 +1518,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:24";
+        link.HelloReply = "AS100201_PANEL_READY:25";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }

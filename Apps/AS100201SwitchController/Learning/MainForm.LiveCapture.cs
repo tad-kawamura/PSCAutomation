@@ -116,7 +116,11 @@ internal sealed partial class MainForm : Form
         }
         finally { _captureTickBusy = false; }
         if (failure is not null) CaptureFailed(failure);
-        else ReadMaxFlowLive(capture);   // 版 21: ②で測っている間、各側の最大流量を読む
+        else
+        {
+            ReadMaxFlowLive(capture);   // 版 21: ②で測っている間、各側の最大流量を読む
+            ReadAdviceLive(capture);    // 版 25: 次の操作の指示の値を読む
+        }
     }
 
     // 取り込みに失敗した。測定も止めて知らせる(人の決定)。そこまでの行と xdt は残す。
