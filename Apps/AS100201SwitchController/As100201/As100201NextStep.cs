@@ -77,7 +77,7 @@ internal static class As100201NextStep
         if (s.Learning && s.SerialDialogOpen)
             return ("シリアル番号の確認の窓に答えてください", As100201NextStepKind.Action);
         if (s.Learning && s.SerialMissing)
-            return ("シリアル番号を入れて「決定」を押してください（入れるまで測定できません）", As100201NextStepKind.Action);
+            return ("シリアル番号を入れて「決定」を押してください（Tab5 の番号の案内に触れても入れられます。入れるまで測定できません）", As100201NextStepKind.Action);
         if (s.Learning && s.PanelSelecting)
             return ("タッチパネルで操作を選び終えるか、「戻る」で 1 画面目に戻してください", As100201NextStepKind.Action);
         if (s.Busy)

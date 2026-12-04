@@ -195,6 +195,11 @@ internal sealed class As100201LearningSession
     {
         // 手順外の手直しの途中で終わっていれば、その「始め」の行(版 19)。手直し中でなければ null。
         public As100201LedgerRow? ReworkStartRow { get; init; }
+
+        // 今までの記録の文(PC の確認の窓と Tab5 の確かめの画面(版 27)で同じ言葉)。例「未完了・測定 12 回・操作 8 回（最後の記録 2026-12-04 10:56）」
+        public string Summary =>
+            $"{(Completed ? "完了済み" : "未完了")}・測定 {MeasurementCount} 回・操作 {OperationCount} 回" +
+            $"（最後の記録 {LastTime.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)}）";
     }
 
     // 台帳からその番号の記録を探す。無ければ null。台帳を読めなければ例外(呼び出し側で知らせる)。

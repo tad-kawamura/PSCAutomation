@@ -29,7 +29,10 @@ internal enum As100201PanelCommandKind
     MaxFlowCheck,
     // 「一時停止」(版 18、2026-12-02 人の要望。上の帯)。測っていれば止めて保存し、WF1973 の出力も止める。台帳にほかの行は書かず、
     // 画面の位置・合わせている途中・①②は変えない。再開は発振器のボタン
-    Pause
+    Pause,
+    // シリアル番号(版 27、2026-12-04 人の提案と選択)。Tab5 の数字の画面で打った数字(SERIAL:<数字>)。
+    // 前に記録がある番号を続きにすると答えたら SERIAL:<数字>:CONTINUE(ContinueExisting が true)
+    Serial
 }
 
 internal enum As100201Operation
@@ -79,6 +82,7 @@ internal enum As100201NozzleStep
 //   DONE:FORCE(版 23。判定が合格になっていないまま完了する)
 //   REMEASURE:OPS(版 24。再調整の画面の「測り直す」)
 //   ACT:WAVEBAD:PC|CR|BOTH:FLOW|RISE|BOTH(版 26。判定の結果の画面の「波形がおかしい」。:MOVED は付かない)
+//   SERIAL:<数字> / SERIAL:<数字>:CONTINUE(版 27。数字の画面の「決定」と、前に記録がある番号の「はい、続きにする」)
 // 版 3(2026-11-13、人の指示): スペーサーは向きのあとに厚さ(箱の表示、mm。例 0.450)と、表示との差(μm。例 +2 / -1 / 0、
 // 測っていなければ NA)を選ぶ。台帳に書く言葉(操作・方向・程度・厚さ)はここで決める。スペーサーの差は「程度」の列に書く。
 // 版 15(2026-12-01、人の決定): 表示との差はミクロン単位で簡易に測れないのでやめ、代わりに外した厚さ(箱の表示)を選ぶ。
@@ -137,6 +141,13 @@ internal readonly record struct As100201PanelCommand(
 
     // 再調整の画面の「測り直す」(REMEASURE:OPS。版 24)。
     public bool FromOperations { get; init; }
+
+    // 版 27: Tab5 で打ったシリアル番号の数字(SERIAL: の後ろ。番号の形にするのは PC の画面と同じ TryFormatSerial)。それ以外は空。
+    public string SerialInput { get; init; } = "";
+    // 版 27: 前に記録がある番号を、Tab5 の確かめで「続きにする」と答えた(SERIAL:<数字>:CONTINUE)。
+    public bool ContinueExisting { get; init; }
+    // 版 27: 受け付ける数字の桁の上限(Tab5 は 5 桁まで。これより長い行は形が違うとして読まない)。
+    public const int MaxSerialDigits = 8;
 
     // スペーサーで外した厚さ(箱の表示 mm。版 15)。スペーサー以外は空。
     public string RemovedThickness { get; init; } = "";
@@ -207,6 +218,7 @@ internal readonly record struct As100201PanelCommand(
                 case As100201PanelCommandKind.Judge: return "判定";
                 case As100201PanelCommandKind.MaxFlowCheck: return "最大流量を確認した";
                 case As100201PanelCommandKind.Pause: return "一時停止";
+                case As100201PanelCommandKind.Serial: return $"シリアル番号 {SerialInput}" + (ContinueExisting ? "（続きにする）" : "");   // 版 27
                 case As100201PanelCommandKind.NozzleCancel:
                     return Operation == As100201Operation.Demagnetize ? $"{OperationText}（{Degree}・戻る）" : OperationText + " 側（戻る）";
             }
@@ -266,6 +278,16 @@ internal readonly record struct As100201PanelCommand(
         if (line == "REMEASURE:OPS")
         {
             result = new(line, As100201PanelCommandKind.Remeasure, null, "", "") { PhaseButton = "", FromOperations = true };   // 版 24
+            return true;
+        }
+        // 版 27: Tab5 の数字の画面で打ったシリアル番号。数字だけ(1〜8 桁)。番号の形にするのは PC(TryFormatSerial)。
+        if (line.StartsWith("SERIAL:", StringComparison.Ordinal))
+        {
+            string[] s = line.Split(':');
+            if (s.Length is < 2 or > 3 || (s.Length == 3 && s[2] != "CONTINUE")) return false;
+            if (s[1].Length is 0 or > MaxSerialDigits || !s[1].All(char.IsAsciiDigit)) return false;
+            result = new(line, As100201PanelCommandKind.Serial, null, "", "")
+                { PhaseButton = "", SerialInput = s[1], ContinueExisting = s.Length == 3 };
             return true;
         }
         if (line.StartsWith("PHASE:", StringComparison.Ordinal))

@@ -264,11 +264,8 @@ internal sealed partial class MainForm : Form
             }
             if (history is not null)
             {
-                var culture = System.Globalization.CultureInfo.InvariantCulture;
                 var answer = ErrorNotification.Show(this,
-                    $"{serial} は前に記録があります。\r\n\r\n" +
-                    $"{(history.Completed ? "完了済み" : "未完了")}・測定 {history.MeasurementCount} 回・操作 {history.OperationCount} 回" +
-                    $"（最後の記録 {history.LastTime.ToString("yyyy-MM-dd HH:mm", culture)}）\r\n\r\n" +
+                    $"{serial} は前に記録があります。\r\n\r\n" + history.Summary + "\r\n\r\n" +
                     "続きとして記録しますか？\r\n「いいえ」で番号を入れ直せます。",
                     "シリアル番号の確認", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (answer != DialogResult.Yes)
@@ -291,6 +288,82 @@ internal sealed partial class MainForm : Form
             AfterLearningChange();
         }
     }
+
+    // 版 27(2026-12-04、人の提案と選択。SPEC_調整操作の記録.md「版 27 の変更」): Tab5 の数字の画面で打った番号(SERIAL:)。
+    // 決まりと決めたときの動きは PC の画面の「決定」と同じ。窓は出さず(PC の操作が止まるため)、断る理由は NAK で Tab5 に返してログに残す。
+    // 前に記録がある番号は、続きにすると答えてもらう(SERIALASK: を返し、Tab5 は「はい」で :CONTINUE を送る)。
+    // 決めたら LOGGER を前に出す(Enter で決めたときと同じ。人の選択)。Tab5 から入れるのは番号が無いときだけ(人の選択)。
+    private void HandlePanelSerial(As100201PanelCommand command)
+    {
+        if (_panel is null) return;
+        if (!IsLearningMode || _learning is null)
+        {
+            RefusePanelSerial(command, "学習モードではありません");
+            return;
+        }
+        if (!SerialInputAllowed)
+        {
+            RefusePanelSerial(command, PanelSerialRefusal());
+            return;
+        }
+        if (!As100201LearningSession.TryFormatSerial(command.SerialInput, out string serial, out string error))
+        {
+            RefusePanelSerial(command, error.Split('：')[0].TrimEnd('。'));
+            return;
+        }
+        if (_learning.SerialNumber is string current)
+        {
+            // 行き違い(Tab5 が案内を出している間に PC で決めた)。同じ番号ならそのまま受ける。
+            if (current == serial)
+            {
+                _panel.TrySend(As100201PanelProtocol.Ack(command));
+                AppendLog($"シリアル番号は {serial} のままです（Tab5）。");
+                return;
+            }
+            RefusePanelSerial(command, $"番号はもう {current} が入っています（入れ直すときは PC の画面で入れてください）");
+            return;
+        }
+        As100201LearningSession.SerialHistory? history;
+        try { history = _learning.FindSerial(serial); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppendLog($"台帳を読めないため、シリアル番号 {serial} を決められません：{ex.Message}");
+            RefusePanelSerial(command, "台帳を読めないため番号を決められません（PC のアプリのログを見てください）");
+            return;
+        }
+        if (history is not null && !command.ContinueExisting)
+        {
+            _panel.TrySend(As100201PanelProtocol.SerialAsk(serial, history.Summary));
+            AppendLog($"Tab5 で {serial} を入れました。前に記録があるので、続きにするかを Tab5 で確かめています（{history.Summary}）。");
+            return;
+        }
+        // 番号の行を書く前に写す(PC の画面の「決定」と同じ)。
+        BackupLedger(serial);
+        if (!_learning.SelectSerial(serial, history))
+        {
+            RefusePanelSerial(command, "番号を決められませんでした（PC のアプリのログを見てください）");
+            AfterLearningChange();
+            return;
+        }
+        _panel.TrySend(As100201PanelProtocol.Ack(command));
+        AppendLog($"Tab5 からシリアル番号 {serial} を決めました" + (history is null ? "。" : "（続き）。"));
+        _serialTextBox.Clear();
+        AfterLearningChange();
+        if (IsHandleCreated) BeginInvoke(new Action(() => ShowLoggerForPanel("Tab5 のシリアル番号の決定")));
+    }
+
+    private void RefusePanelSerial(As100201PanelCommand command, string reason)
+    {
+        AppendLog($"Tab5 の{command.DisplayName}：受け付けません（{reason}）。");
+        _panel?.TrySend(As100201PanelProtocol.Nak(reason));
+    }
+
+    // SerialInputAllowed が偽のときに Tab5 へ返す理由(「（…）」の中は Tab5 の下の帯の 2 行目に出る)。
+    private string PanelSerialRefusal() =>
+        _learning is { Blocked: true } ? "保存できないため番号を決められません（PC の画面の「再試行」で直してください）"
+        : _measurementStarted ? "測定中は番号を決められません（測定を止めてから入れてください）"
+        : _serialDialogOpen ? "PC の画面で番号の確認の窓を開いています（PC の画面で答えてください）"
+        : "今は番号を決められません（PC の処理が終わってから決定を押し直してください）";
 
     // 記録の訂正の窓を開いてよいか。番号が入っていて、測っていない・処理中でない・ほかの窓を出していないとき(SPEC「記録の訂正の画面」)。
     private bool CorrectionAllowed =>

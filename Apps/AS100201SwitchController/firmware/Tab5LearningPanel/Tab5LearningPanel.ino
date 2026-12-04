@@ -205,6 +205,16 @@
 //     「はい、③へ進む」で①②を飛ばして 1 画面目へ(gatesSkipped。PC には送らず、台帳にも残さない)。印は次の操作の記録・
 //     手直しを終えた・①が最初からになった・番号が無くなった・番号を入れ直した(取消のあとでなく LAST: が空になった)ときに下ろす
 //
+// 版 27(2026-12-04、人の提案と選択・承認。SPEC_調整操作の記録.md「版 27 の変更」): シリアル番号を Tab5 の数字の画面で入れる
+//   - 「シリアル番号を入れてください」の画面に触れると(暗いときの最初の触れでも)、数字の画面(電卓の並び 7 8 9 / 4 5 6 / 1 2 3 /
+//     消す 0 全部消す。5 桁まで)を出す。右の列の上に打った数字「SN 163」、「決定」(何か打つまで押せない)、「戻る」(案内の画面へ)
+//   - 「決定」で SERIAL:<打った数字> を送る。PC は PC の画面の「決定」と同じ決まりで番号にする。新しい番号なら ACK、
+//     前に記録がある番号なら SERIALASK:<番号>:<今までの記録の文> を返すので、確かめの画面(「はい、続きにする」で
+//     SERIAL:<数字>:CONTINUE を送る。「いいえ、入れ直す」は送らずに数字の画面へ)を出す。断られたら(NAK)数字の画面のまま理由を出す
+//   - 番号が入ると(LAST: が番号なしでなくなると)今までどおり 1 画面目へ。数字の画面・確かめの画面の間も PC で入れれば同じ
+//   - 案内に触れても FOCUS:SERIAL を送らない(アプリを前に出す動きはやめた。人の選択)。決めたあと PC は LOGGER を前に出す
+//   - 打った数字は番号が入るまで覚える(PC と切れて案内が消え、つながり直したら数字の画面に戻る)
+//
 // 版 25(2026-12-04、人の要望・承認。SPEC_次の操作の指示.md): 次の操作の指示を下の知らせの帯に出す
 //   - PC は測っている波形から次の操作を決め、ADVICE:<1 行目>|<2 行目> で送る(変わったときと 1 秒ごと。学習モードだけ)
 //   - 下の帯は、ふだんは指示(紺の地。1 行目が指示、2 行目が過去の例か読めている値)。PC と切れたとき・返事が無いときは、
@@ -213,12 +223,14 @@
 //   - 切れている間は古い指示を出さない(切れたら指示を消し、つながり直して次の ADVICE: で出す)
 //
 // PC とのやり取り(LF の行単位。USB-C の内蔵 USB シリアル、または Wi-Fi の TCP。どちらも同じ行):
-//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:26 を返す(この道が今の道になる)
+//   PC → パネル  AS100201_PANEL_PING           → パネルは AS100201_PANEL_READY:27 を返す(この道が今の道になる)
 //   パネル → PC  DIAG_FRAME:<連番>:<millis>     250ms ごと(PC はこれが 1 秒止まると操作を受け付けない)
 //   パネル → PC  DIAG_BOOT:1                    起動通知(USB)
 //   パネル → PC  BATT:<残量%>:<電圧mV>:<充電中 0/1>  30 秒ごと(電池が無いときは残量 -1)
 //   パネル → PC  PHASE:PC1|PC2|PC3|CR1|CR2|CR3 / VALVE / REMEASURE / STOP(版 6。位相3 は版 8。返事 ACK は表示しない)
-//   パネル → PC  FOCUS:SERIAL                   番号の案内を出している間に触れた(2026-12-04。PC はアプリを前に出す。返事は求めない)
+//   パネル → PC  FOCUS:SERIAL                   番号の案内を出している間に触れた(2026-12-04。版 27 からは送らない)
+//   パネル → PC  SERIAL:<数字> / SERIAL:<数字>:CONTINUE  数字の画面の「決定」・確かめの画面の「はい、続きにする」(版 27)
+//   PC → パネル  SERIALASK:<番号>:<文>          前に記録がある番号。続きにするかを確かめる(版 27。ACK / NAK の代わりの返事)
 //   パネル → PC  PAUSE(版 18。上の帯の一時停止。PC は測っていれば止めて保存し、指令信号も止める。台帳にほかの行は書かない)
 //   パネル → PC  ACT:MAG / ACT:DEMAG:FULL / ACT:DEMAG:TAP:START|DONE|FAIL|CANCEL(版 11。FAIL は版 17)/ ACT:NOZZLE:P|R:START|DONE|CHECK|FAIL|CANCEL(CHECK は版 9、FAIL は版 16)/ ACT:SPACER:P|R:UP|DOWN:<入れた厚さ>:<外した厚さ>:<入れた差>:<外した差>(版 22。版 20・21 は外した差なし、版 15〜19 は差なし)/ DONE / UNDO
 //               操作の行には、後ろに :MOVED(測定中に動かした)が付くことがある(版 5。戻る CANCEL には付かない)
@@ -260,7 +272,7 @@
 
 // ---- 取り決め ----------------------------------------------------------
 static const char* const HELLO_REQUEST = "AS100201_PANEL_PING";
-static const char* const HELLO_REPLY = "AS100201_PANEL_READY:26";  // 版 26。PC 側 As100201PanelProtocol.PanelVersion と揃える
+static const char* const HELLO_REPLY = "AS100201_PANEL_READY:27";  // 版 27。PC 側 As100201PanelProtocol.PanelVersion と揃える
 static const char* const MOVED_SUFFIX = ":MOVED";                   // 測定中に動かした印(版 5)
 
 // スペーサーの箱の表示(厚さ mm)。2026-11-13 に箱の写真 3 枚から読み取った(手書きの札は読み違いがありうる。実物で確かめる)。
@@ -323,9 +335,8 @@ const unsigned long DIM_AFTER_MS = 60000;          // 触らなければ画面�
 // ボタンを確定したあと、次のタッチを受け付けない時間(2026-12-02、人の指摘: 指が短い間に 2 回触れて、
 // 次の画面の同じ位置のボタンまで押してしまう。スイッチのチャタリングではない)。値は AI の仮決め。実物で決める。
 const unsigned long TOUCH_GUARD_MS = 400;
-// 番号の案内に触れたときに送る行(2026-12-04)。続けて触れても送りすぎないよう、FOCUS_RESEND_MS の間は送り直さない。
-static const char* const FOCUS_SERIAL_LINE = "FOCUS:SERIAL";
-const unsigned long FOCUS_RESEND_MS = 500;
+// 版 27: 数字の画面で打てる桁(PC は 6 桁以上を打ち間違いとして断る)。
+const int SERIAL_MAX_DIGITS = 5;
 const uint8_t DIM_BRIGHTNESS = 24;                 // 暗いときの明るさ(0〜255。状態は読める程度。実物で決める)
 const unsigned long FRAME_INTERVAL_MS = 250;
 const unsigned long REPLY_TIMEOUT_MS = 2000;   // 送ってから ACK / NAK が来ないと「返事なし」を出す
@@ -365,8 +376,18 @@ enum ButtonId : uint8_t {
   B_FORCE_DONE,  // 完了の確認の画面の「それでも完了する」(版 23)
   B_TO_FLOW,     // ①の画面の「最大流量の確認へ進む」(2026-12-03)
   B_WAVE_BAD, B_WAVE_SIDE, B_WAVE_VALUE,  // 版 26: 判定の結果の画面の「波形がおかしい」・側(PC / CR / 両方)・使えない値
-  B_SKIP_GATES, B_SKIP_YES   // 2026-12-04: ①②の画面の右上の「③」の枠・確かめの画面の「はい、③へ進む」
+  B_SKIP_GATES, B_SKIP_YES,  // 2026-12-04: ①②の画面の右上の「③」の枠・確かめの画面の「はい、③へ進む」
+  // 版 27: 数字の画面の数字(value 0〜9)・消す・全部消す・決定と、確かめの画面の「はい、続きにする」「いいえ、入れ直す」
+  B_KEY_DIGIT, B_KEY_DEL, B_KEY_CLEAR, B_SERIAL_DECIDE, B_SERIAL_YES, B_SERIAL_NO
 };
+
+// 版 27: シリアル番号が入っていない間(serialMissingShown)の画面。案内 → 数字の画面 → (前に記録があれば)確かめの画面。
+// screen は HOME のまま(PC には HOME を送る。PC は 1 画面目でないと番号を決めない)。
+enum SerialEntry : uint8_t { SE_GUIDE, SE_KEYPAD, SE_ASK };
+SerialEntry serialEntry = SE_GUIDE;
+String serialDigits;     // 打った数字(番号が入るまで覚える)
+String serialAskNumber;  // PC が SERIALASK: で知らせた番号(例 SN163)と今までの記録の文
+String serialAskText;
 
 // 発振器のボタン(版 6)。PHASE:<名前> で送る。位相の値は PC が STATE: で知らせる(PC の画面の位相の欄)。
 // 版 8: 位相3 を足した。前の 3 つが PC、後の 3 つが CR(PHASE_PER_SIDE)。
@@ -433,8 +454,6 @@ unsigned long lastTouchAt = 0;
 String pendingLine;           // 送って返事を待っている行(空なら待っていない)
 unsigned long pendingAt = 0;
 int pressedIndex = -1;          // 押している最中のボタン(buttons の添字。なければ -1)
-unsigned long lastFocusAt = 0;      // 最後に FOCUS:SERIAL を送った時刻
-bool focusSentOnce = false;
 unsigned long lastActivateAt = 0;   // 最後にボタンを確定した時刻(TOUCH_GUARD_MS の間は次のタッチを受け付けない)
 bool activatedOnce = false;         // 起動してから 1 回でも確定した(起動直後に受け付けない時間を作らないため)
 // 版 5: 「測定中に動かした」の印(次に確定する操作 1 件に付く)。
@@ -561,6 +580,13 @@ String describe(const String& line) {
   if (line == "ACT:REWORK:START") return "手順外の手直しを始める";   // 版 19
   if (line == "ACT:REWORK:DONE") return "手順外の手直しを終えた";
   if (line.startsWith("ACT:WAVEBAD:")) return "波形がおかしい（手直しを始める）";   // 版 26
+  // 版 27: SERIAL:<数字>[:CONTINUE] → 「シリアル番号 SN 163」(続きなら後ろに「（続き）」)。
+  if (line.startsWith("SERIAL:")) {
+    String rest = line.substring(7);
+    bool cont = rest.endsWith(":CONTINUE");
+    if (cont) rest = rest.substring(0, rest.length() - strlen(":CONTINUE"));
+    return "シリアル番号 SN " + rest + (cont ? "（続き）" : "");
+  }
   // 版 12: DC のボタン。
   if (line == "PHASE:DCP") return "DC+5V";
   if (line == "PHASE:DCN") return "DC-5V";
@@ -892,15 +918,35 @@ void handleLine(Path from, const String& line) {
         screen = HOME;   // 番号が入ったら 1 画面目から始める
         movedMark = false;
         setMessage(MSG_INFO, "", "");
+        // 版 27: 打ちかけの数字があれば(切れてつながり直したなど)数字の画面に戻す。確かめの画面は PC に聞き直すため数字の画面へ。
+        serialEntry = serialDigits.length() ? SE_KEYPAD : SE_GUIDE;
       } else if (kind != 'X') {
         setMessage(MSG_OK, "シリアル番号が入りました", "測定を始められます");
       }
       dirty = true;
     }
+    // 版 27: 番号が入ったら(Tab5 からでも PC からでも)打った数字を忘れ、次の番号は案内から。
+    if (kind != 'X' && lastRecordKnown) {
+      serialDigits = "";
+      serialEntry = SE_GUIDE;
+    }
     return;
   }
   if (line.startsWith("STATE:")) {
     handleState(line);
+    return;
+  }
+  if (line.startsWith("SERIALASK:")) {
+    // 版 27: 前に記録がある番号。SERIALASK:<番号>:<今までの記録の文>。送った SERIAL: の返事なので返事待ちを下ろし、確かめの画面へ。
+    String rest = line.substring(10);
+    int colon = rest.indexOf(':');
+    if (pendingLine.startsWith("SERIAL:")) pendingLine = "";
+    if (colon <= 0 || !serialMissingShown()) return;
+    serialAskNumber = rest.substring(0, colon);
+    serialAskText = rest.substring(colon + 1);
+    serialEntry = SE_ASK;
+    setMessage(MSG_INFO, "", "");
+    dirty = true;
     return;
   }
   if (line.startsWith("NOZZLECHECK:") && line.length() == 15 && line.charAt(13) == ':') {
@@ -1113,6 +1159,11 @@ void handleLine(Path from, const String& line) {
                  "この判定は合格に数えません。終えたら「手直しを終えた」を押してください");
       return;
     }
+    // 版 27: 番号を決めた。続いて届く LAST:(番号なしでなくなる)で 1 画面目へ移り、「シリアル番号が入りました」を出す。
+    if (target.startsWith("SERIAL:")) {
+      setMessage(MSG_OK, "シリアル番号を決めました", "");
+      return;
+    }
     if (target.startsWith("ACT:REWORK:DONE")) {
       reworking = false;
       clearGatesSkipped();   // 2026-12-04: PC は①を最初からにする。①②を飛ばした印も下ろす
@@ -1150,6 +1201,8 @@ void handleLine(Path from, const String& line) {
     // 「バルブを動かす」を断られたら(シリアル番号が入っていない、など)、1 画面目へ戻す(2026-11-27 人の指摘)。
     if (target == "VALVE" && screen == OPS) screen = HOME;
     // 版 24: 再調整の画面の「測り直す」を断られたら、1 画面目のまま(発振器のボタンで測り始められる)。
+    // 版 27: 番号を断られたら数字の画面へ(確かめの画面の「はい」を断られたときも。打った数字は残す)。
+    if (target.startsWith("SERIAL:") && serialEntry == SE_ASK) { serialEntry = SE_KEYPAD; dirty = true; }
     showRefusal(line.substring(4), target.length() ? "受け付けられませんでした" : "記録できませんでした");
     return;
   }
@@ -1255,11 +1308,15 @@ const int GATE_STEP_H = (GATE_STEPS_H - GATE_STEP_GAP * 2) / 3;
 // 手順外の手直しの途中の 1 画面目の上の帯の高さ(版 19)と、操作の画面の「手順外の手直しを始める」の高さ。
 const int REWORK_BAND_H = 70;
 const int REWORK_BUTTON_H = 100;
+// 版 27: 数字の画面の右の列の上の、打った数字の表示の高さ。
+const int SERIAL_DISPLAY_H = 150;
 
 // 下の帯(知らせ)を出すか。スペーサーの厚さのページは厚さが多くて窮屈なので出さず、その高さを厚さのボタンに使う
 // (2026-11-25、人の指示)。このページのボタン(タブ・厚さ)は PC に何も送らないので、知らせは次の差のページで見られる。
+// 版 27: 番号の案内の画面は画面いっぱいに出すので帯は出さない。数字の画面・確かめの画面は出す(断られた理由を出すため)。
 bool footerShown() {
-  return screen != SPACER_PICK && !serialMissingShown();
+  if (serialMissingShown()) return serialEntry != SE_GUIDE;
+  return screen != SPACER_PICK;
 }
 
 // シリアル番号が入っていない間は、ボタンを出さずに画面いっぱいに「番号を入れてください」を出す
@@ -1386,7 +1443,37 @@ void layoutButtons() {
   const int rightX = W - GAP - rightW;
   const int leftW = rightX - GAP - GAP;   // 左の領域の幅
 
-  if (serialMissingShown()) return;   // 番号が入るまでボタンを出さない(2026-12-01)
+  // 番号が入るまでほかのボタンを出さない(2026-12-01)。版 27: 数字の画面・確かめの画面のボタンだけ出す。
+  if (serialMissingShown()) {
+    if (serialEntry == SE_KEYPAD) {
+      // 左に電卓の並び(4 段 3 列)。右の列の上は打った数字の表示(drawSerialKeypad が描く。ボタンではない)、その下に決定・戻る。
+      static const int KEYS[12] = {7, 8, 9, 4, 5, 6, 1, 2, 3, -1, 0, -2};   // -1 消す、-2 全部消す
+      static const char* const DIGIT_LABELS[10] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
+      const int keyGap = 12;
+      int kw = (leftW - keyGap * 2) / 3;
+      int kh = (bottom - top - keyGap * 3) / 4;
+      for (int i = 0; i < 12; ++i) {
+        int x = GAP + (kw + keyGap) * (i % 3), y = top + (kh + keyGap) * (i / 3);
+        int k = KEYS[i];
+        if (k >= 0) addButton(x, y, kw, kh, B_KEY_DIGIT, DIGIT_LABELS[k], C_UNSELECTED, false, k);
+        else if (k == -1) addButton(x, y, kw, kh, B_KEY_DEL, "消す", C_BACK);
+        else addButton(x, y, kw, kh, B_KEY_CLEAR, "全部消す", C_BACK);
+      }
+      const int displayH = SERIAL_DISPLAY_H;
+      const int backH = 110;
+      int decideTop = top + displayH + GAP;
+      int backTop = bottom - backH;
+      addButton(rightX, decideTop, rightW, backTop - GAP - decideTop, B_SERIAL_DECIDE, "決定", C_DONE);
+      addButton(rightX, backTop, rightW, backH, B_BACK, "戻る", C_BACK);
+    } else if (serialEntry == SE_ASK) {
+      // 前に記録がある番号の確かめ。下の段に「はい、続きにする」「いいえ、入れ直す」(取消の確認と同じ大きさ)。
+      int cw = (W - GAP * 3) / 2;
+      int h = 220;
+      addButton(GAP, bottom - h, cw, h, B_SERIAL_YES, "はい、続きにする", C_DONE);
+      addButton(GAP + cw + GAP, bottom - h, cw, h, B_SERIAL_NO, "いいえ、入れ直す", C_BACK);
+    }
+    return;
+  }
   // 版 18: 上の帯の「一時停止」。学習モードの全部の画面(通常モードは大きな「測定停止」があるので出さない)。
   if (panelMode == 'L') addButton(PAUSE_X, 8, PAUSE_W, HEADER_H - 16, B_PAUSE, "一時停止", C_UNDO);
   if (screen == HOME && panelMode == 'N') {
@@ -1653,6 +1740,11 @@ bool buttonEnabled(const Button& b) {
                  (b.id == B_BACK && !aligningScreen()) ||
                  // 版 22: 外す差のページの差・測っていないは、入れる厚さのページへ進むだけ(送らない)。
                  (screen == SPACER_DIFF && spacerDiffRemoved && (b.id == B_DIFF || b.id == B_NOT_MEASURED)));
+  // 版 27: 数字の画面。数字は 5 桁まで、消す・全部消すは打ってあるときだけ(どれも送らない)。決定は打ってあるときだけ(送る)。
+  if (b.id == B_KEY_DIGIT) return (int)serialDigits.length() < SERIAL_MAX_DIGITS;
+  if (b.id == B_KEY_DEL || b.id == B_KEY_CLEAR) return serialDigits.length() > 0;
+  if (b.id == B_SERIAL_NO) return true;
+  if (b.id == B_SERIAL_DECIDE && serialDigits.length() == 0) return false;
   // 2026-12-03: 厚さのボタンは向きに合うものだけ(spacerThickSelectable)。外すより厚い・薄いものに絞る。
   if (b.id == B_THICK && !spacerThickSelectable(b.value)) return false;
   // 版 26: 手直し中は「波形がおかしい」を押せない(もう手直しを始めている。PC も断る)。
@@ -1752,6 +1844,11 @@ void drawButton(const Button& b) {
     int lines = M5.Display.fontHeight() * 2 + 8;
     int roomH = b.h - 56;
     if (lines > 0 && lines * textSize > roomH) textSize = (float)roomH / lines;
+  } else if (b.id == B_KEY_DIGIT) {
+    // 版 27: 数字は大きく(ボタンの高さに収まる大きさ。2 倍まで)。
+    M5.Display.setTextSize(1.0f);
+    int fh = M5.Display.fontHeight();
+    textSize = fh > 0 ? min(2.0f, (float)(b.h - 24) / fh) : 1.0f;
   } else {
     // ほかのボタンも、いちばん長い行がボタンの幅に収まらなければ小さくする(2026-12-03、人の写真: スペーサーの警告の画面で
     // 「「上げる」に直す」「外した厚さから」がはみ出した)。収まっているボタンの大きさは変わらない。
@@ -1858,24 +1955,51 @@ void drawFittedString(const String& text, const lgfx::IFont* font, float scale, 
 }
 
 // シリアル番号が入っていない間の画面(2026-12-01)。上の帯の下を全部使い、大きく出す。
-// 下の行(どうすればよいか)は PC が LAST:X: で送る理由の「（…）」の中(PC の画面の言葉に合わせるため)。
+// 版 27: 下の行は、触れると数字の画面になることを言う(版 26 までは PC が LAST:X: で送る理由の「（…）」の中、PC で入れる案内)。
 void drawSerialMissing() {
   const int W = M5.Display.width();
   const int H = M5.Display.height();
   M5.Display.fillRect(0, HEADER_H, W, H - HEADER_H, C_MSG_WARN);
-  String detail = lastRecordText;
-  int open = detail.indexOf("（");
-  if (open >= 0) {
-    int close = detail.lastIndexOf("）");
-    detail = close > open ? detail.substring(open + strlen("（"), close) : detail.substring(open + strlen("（"));
-  }
   const int maxW = W - GAP * 4;
   const int midY = HEADER_H + (H - HEADER_H) / 2;
   M5.Display.setTextColor(C_TEXT);
   M5.Display.setTextDatum(middle_center);
-  drawFittedString("シリアル番号を入れてください", &fonts::lgfxJapanGothicP_40, 2.2f, W / 2, midY - 70, maxW);
-  drawFittedString(detail, &fonts::lgfxJapanGothicP_40, 1.0f, W / 2, midY + 90, maxW);
+  drawFittedString("シリアル番号を入れてください", &fonts::lgfxJapanGothicP_40, 2.2f, W / 2, midY - 90, maxW);
+  drawFittedString("画面に触れると、ここで番号を打てます", &fonts::lgfxJapanGothicP_40, 1.0f, W / 2, midY + 60, maxW);
+  drawFittedString("（PC の画面の「シリアル番号」でも入れられます）", &fonts::lgfxJapanGothicP_32, 1.0f, W / 2, midY + 130, maxW);
   M5.Display.setTextDatum(middle_left);
+}
+
+// 版 27: 数字の画面。右の列の上に打った数字を大きく出す(ボタンは layoutButtons)。
+void drawSerialKeypad() {
+  const int W = M5.Display.width();
+  const int rightW = 300;
+  const int rightX = W - GAP - rightW;
+  const int top = HEADER_H + GAP;
+  M5.Display.fillRoundRect(rightX, top, rightW, SERIAL_DISPLAY_H, 18, C_HEADER);
+  M5.Display.drawRoundRect(rightX, top, rightW, SERIAL_DISPLAY_H, 18, C_SUBTEXT);
+  M5.Display.setTextDatum(middle_center);
+  M5.Display.setTextColor(C_SUBTEXT);
+  drawFittedString("シリアル番号", &fonts::lgfxJapanGothicP_28, 1.0f, rightX + rightW / 2, top + 30, rightW - 20);
+  M5.Display.setTextColor(serialDigits.length() ? C_TEXT : C_DISABLED_TEXT);
+  drawFittedString(serialDigits.length() ? String("SN ") + serialDigits : String("SN ―"), &fonts::lgfxJapanGothicP_40, 1.8f,
+                   rightX + rightW / 2, top + 95, rightW - 24);
+  M5.Display.setTextColor(C_TEXT);
+  M5.Display.setTextDatum(middle_left);
+}
+
+// 版 27: 前に記録がある番号の確かめの画面。文は PC の確認の窓と同じ(SERIALASK: の文)。
+void drawSerialAsk() {
+  const int W = M5.Display.width();
+  const int maxW = W - GAP * 2;
+  int y = HEADER_H + GAP + 40;
+  M5.Display.setTextDatum(middle_left);
+  M5.Display.setTextColor(C_TEXT);
+  drawFittedString(serialAskNumber + " は前に記録があります", &fonts::lgfxJapanGothicP_40, 1.25f, GAP, y, maxW);
+  M5.Display.setTextColor(C_SUBTEXT);
+  drawFittedString(serialAskText, &fonts::lgfxJapanGothicP_32, 1.0f, GAP, y + 75, maxW);
+  M5.Display.setTextColor(C_TEXT);
+  drawFittedString("続きとして記録しますか？", &fonts::lgfxJapanGothicP_40, 1.0f, GAP, y + 145, maxW);
 }
 
 void drawTitle(const String& text) {
@@ -2039,7 +2163,12 @@ void drawScreen() {
   drawHeader();
 
   if (serialMissingShown()) {
-    drawSerialMissing();
+    // 版 27: 案内(画面いっぱい)・数字の画面・確かめの画面。
+    if (serialEntry == SE_KEYPAD) drawSerialKeypad();
+    else if (serialEntry == SE_ASK) drawSerialAsk();
+    else drawSerialMissing();
+    for (int i = 0; i < buttonCount; ++i) drawButton(buttons[i]);
+    if (footerShown()) drawFooter();
     M5.Display.endWrite();
     dirty = false;
     return;
@@ -2339,7 +2468,35 @@ void drawSpacerPickGuide() {
   M5.Display.setTextDatum(middle_left);
 }
 
+// 版 27: 番号が入っていない間の数字の画面・確かめの画面のボタン。決定・はいだけが送る(返事は handleLine)。
+void activateSerialEntry(const Button& b) {
+  switch (b.id) {
+    case B_KEY_DIGIT:
+      if ((int)serialDigits.length() < SERIAL_MAX_DIGITS) serialDigits += (char)('0' + b.value);
+      break;
+    case B_KEY_DEL:
+      if (serialDigits.length()) serialDigits.remove(serialDigits.length() - 1);
+      break;
+    case B_KEY_CLEAR: serialDigits = ""; break;
+    case B_SERIAL_DECIDE:
+      if (serialDigits.length()) sendCommand("SERIAL:" + serialDigits, HOME);
+      break;
+    case B_SERIAL_YES: sendCommand("SERIAL:" + serialDigits + ":CONTINUE", HOME); break;
+    case B_SERIAL_NO:
+      serialEntry = SE_KEYPAD;   // 送らない。打った数字は残す
+      setMessage(MSG_INFO, "番号を入れ直してください", "");
+      break;
+    case B_BACK: serialEntry = SE_GUIDE; break;   // 案内の画面へ(打った数字は残す)
+    default: return;
+  }
+  dirty = true;
+}
+
 void activate(const Button& b) {
+  if (serialMissingShown()) {
+    activateSerialEntry(b);
+    return;
+  }
   switch (b.id) {
     // 発振器(版 6)。今の画面のまま送る(1 画面目でもノズルの画面でも同じ行。区切るかどうかは PC が決める)。
     case B_PHASE:  sendCommand(String("PHASE:") + PHASE_CODES[b.value], screen); break;
@@ -2501,14 +2658,18 @@ void wake(unsigned long now) {
 // 暗いときの最初のタッチは明るくするだけで、ボタンとしては受け付けない(暗い画面を触って誤って記録しないため)。
 // 版 6 で、触れても測定は止めないことにした(HOLD をなくした。止めるのは「バルブを動かす」と測定停止)。
 // 2026-12-02: ボタンを確定してから TOUCH_GUARD_MS の間に触れ始めたタッチは、離すまで丸ごと受け付けない(押した色も付けない)。
-// 「シリアル番号を入れてください」を出している間に触れたら、PC にアプリの画面を前へ出してもらう(2026-12-04 人の要望)。
-// 番号は PC のアプリで入れるので、アプリが LOGGER などの後ろにいるとマウスで前に出す手間があった。返事は待たない。
-void requestPcFocus(unsigned long now) {
-  if (!serialMissingShown()) return;
-  if (focusSentOnce && now - lastFocusAt < FOCUS_RESEND_MS) return;
-  if (currentPath == PATH_NONE || !pathAlive(currentPath) || !writeLine(currentPath, FOCUS_SERIAL_LINE)) return;
-  lastFocusAt = now;
-  focusSentOnce = true;
+// 版 27: 「シリアル番号を入れてください」の案内に触れたら数字の画面を出す(暗い画面を明るくするだけの最初の触れでも。
+// 開くだけで記録はしないため)。その触れはボタンとしては使わない(離した所の数字を打たないよう、確定の直後と同じ扱いにする)。
+// 版 26 まではここで PC に FOCUS:SERIAL を送ってアプリを前に出してもらっていた(人の選択でやめた)。
+bool openSerialKeypad(unsigned long now) {
+  if (!serialMissingShown() || serialEntry != SE_GUIDE) return false;
+  serialEntry = SE_KEYPAD;
+  pressedIndex = -1;
+  lastActivateAt = now;
+  activatedOnce = true;
+  setMessage(MSG_INFO, "シリアル番号を打って「決定」を押してください", "");
+  dirty = true;
+  return true;
 }
 
 void handleTouch(unsigned long now) {
@@ -2516,7 +2677,10 @@ void handleTouch(unsigned long now) {
   if (M5.Touch.getCount() > 0 && !dimmed) lastTouchAt = now;   // 押している間は暗くしない
   auto t = M5.Touch.getDetail();
   if (t.wasPressed()) {
-    requestPcFocus(now);   // 番号の案内に触れたら(暗い画面を明るくするだけの最初の触れでも)PC のアプリを前に出してもらう
+    if (openSerialKeypad(now)) {
+      wake(now);
+      return;
+    }
     if (dimmed) {
       wake(now);
       return;

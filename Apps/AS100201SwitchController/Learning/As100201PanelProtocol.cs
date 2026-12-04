@@ -64,7 +64,15 @@ internal sealed class As100201PanelProtocol : IDisposable
     // 版 25(2026-12-04、人の要望・承認。SPEC_次の操作の指示.md): 次の操作の指示 ADVICE:<1 行目>|<2 行目> を送る。Tab5 は下の知らせの
     //   帯にいつも出し、PC と切れたときだけ今の赤い知らせに替える。学習モードだけ。
     // 版 26(2026-12-04、人の要望と選択。SN169): 判定の結果の画面の「波形がおかしい」ACT:WAVEBAD:<側>:<値>。波形異常の行と手順外の手直し(始め)を書く。
-    public const int PanelVersion = 26;
+    // 版 27(2026-12-04、人の提案と選択): シリアル番号を Tab5 の数字の画面で入れる。SERIAL:<数字> を受け、前に記録がある番号なら
+    //   SERIALASK:<番号>:<今までの記録の文> で Tab5 に続きにするかを確かめてもらい、SERIAL:<数字>:CONTINUE で決める。
+    //   Tab5 は番号の案内に触れても FOCUS:SERIAL を送らなくなった(PC の受け取りは残す)。
+    public const int PanelVersion = 27;
+    // 前に記録がある番号の確かめ(版 27)。SERIALASK:<番号>:<文>(文は PC の確認の窓と同じ「未完了・測定 12 回・…」)。返事は求めない。
+    // Tab5 は確かめの画面を出し、「はい、続きにする」で SERIAL:<数字>:CONTINUE を送る。「いいえ」は送らない。
+    public const string SerialAskPrefix = "SERIALASK:";
+    public static string SerialAsk(string serial, string summary) =>
+        SerialAskPrefix + serial + ":" + summary.Replace("\r", "").Replace("\n", " ");
     // 直前の記録(取消の対象)の知らせ。LAST:M:<測定の説明> / LAST:O:<操作の説明> / LAST:(取り消せるものなし)。返事は求めない。
     public const string LastPrefix = "LAST:";
     public static string Last(As100201UndoTarget? target) => target is null
@@ -83,6 +91,7 @@ internal sealed class As100201PanelProtocol : IDisposable
     public const string TapLine = "DEMAG:TAP";
     // 「シリアル番号を入れてください」を出している Tab5 に人が触れた(2026-12-04 人の要望。版 24 のまま)。
     // PC はアプリの画面を前に出し、番号の欄に入力先を移す。返事は求めない。知らない古いアプリは異常ログに残すだけ。
+    // 版 27 の Tab5 は送らない(触れると Tab5 に数字の画面が出る。人の選択)。届いても害は無いので受け取りは残す。
     public const string FocusSerialLine = "FOCUS:SERIAL";
 
     public static bool TryParseScreen(string line, out As100201PanelScreen screen)

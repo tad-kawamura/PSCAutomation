@@ -163,6 +163,21 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("STOP", out c) && c.Kind == As100201PanelCommandKind.Stop && c.DisplayName == "測定停止", "STOP");
         Check(As100201PanelCommand.TryParse("PAUSE", out c) && c.Kind == As100201PanelCommandKind.Pause && c.DisplayName == "一時停止" &&
             !As100201PanelCommand.TryParse("PAUSE:MOVED", out _), "PAUSE (v18)");
+        // 版 27: Tab5 の数字の画面で打ったシリアル番号。数字だけ 1〜8 桁、続きにするなら :CONTINUE。番号の形にするのは PC。
+        Check(As100201PanelCommand.TryParse("SERIAL:163", out c) && c.Kind == As100201PanelCommandKind.Serial && c.SerialInput == "163" &&
+            !c.ContinueExisting && c.Operation is null && c.DisplayName == "シリアル番号 163" &&
+            As100201PanelCommand.TryParse("SERIAL:0163:CONTINUE", out c) && c.SerialInput == "0163" && c.ContinueExisting &&
+            c.DisplayName == "シリアル番号 0163（続きにする）" &&
+            !As100201PanelCommand.TryParse("SERIAL:", out _) && !As100201PanelCommand.TryParse("SERIAL:SN163", out _) &&
+            !As100201PanelCommand.TryParse("SERIAL:16a", out _) && !As100201PanelCommand.TryParse("SERIAL:123456789", out _) &&
+            !As100201PanelCommand.TryParse("SERIAL:163:YES", out _) && !As100201PanelCommand.TryParse("SERIAL:163:CONTINUE:X", out _) &&
+            !As100201PanelCommand.TryParse("SERIAL:163:MOVED", out _), "SERIAL (v27)");
+        Check(As100201PanelProtocol.SerialAsk("SN163", "未完了・測定 2 回\r\n（最後の記録 2026-12-04 10:56）") ==
+            "SERIALASK:SN163:未完了・測定 2 回 （最後の記録 2026-12-04 10:56）", "SERIALASK line (v27)");
+        Check(new As100201LearningSession.SerialHistory("SN163", 12, 8, false, true, new DateTime(2026, 12, 4, 10, 56, 19)).Summary ==
+            "未完了・測定 12 回・操作 8 回（最後の記録 2026-12-04 10:56）" &&
+            new As100201LearningSession.SerialHistory("SN163", 3, 1, true, false, new DateTime(2026, 12, 4, 9, 5, 0)).Summary ==
+            "完了済み・測定 3 回・操作 1 回（最後の記録 2026-12-04 09:05）", "serial history summary (v27)");
         // スペーサーは向き・入れた厚さ・外した厚さ(どちらも箱の表示。版 15)と、入れた厚さの表示との差(μm。版 20 で戻した)。
         // 差は「程度」の列(版 3〜14 と同じ言葉)。
         Check(As100201PanelCommand.TryParse("ACT:SPACER:R:DOWN:0.540:0.550:+2:NA", out c) && c.Operation == As100201Operation.SpacerR && c.Direction == "下げる" &&
@@ -245,7 +260,9 @@ internal static class LearningChecks
         // 版 24(2026-12-03、再調整の画面の測り直す。REMEASURE:OPS)。版 23 までのスケッチは書き込み直しを求める。
         // 版 25(2026-12-04、次の操作の指示 ADVICE:)。版 24 までのスケッチは書き込み直しを求める。
         // 版 26(2026-12-04、判定の結果の画面の波形がおかしい ACT:WAVEBAD)。版 25 までのスケッチは書き込み直しを求める。
-        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:26") is null, "panel version 26 rejected");
+        // 版 27(2026-12-04、シリアル番号を Tab5 で入れる SERIAL: と SERIALASK:)。版 26 までのスケッチは書き込み直しを求める。
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:27") is null, "panel version 27 rejected");
+        Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:26")?.Contains("版 26") == true, "panel version 26 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:25")?.Contains("版 25") == true, "panel version 25 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:24")?.Contains("版 24") == true, "panel version 24 accepted");
         Check(As100201PanelProtocol.CheckHello("AS100201_PANEL_READY:23")?.Contains("版 23") == true, "panel version 23 accepted");
@@ -702,7 +719,7 @@ internal static class LearningChecks
         Check(As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE", out var c) && c.Kind == As100201PanelCommandKind.MaxFlowCheck &&
             c.Operation == As100201Operation.MaxFlow && c.DisplayName == "最大流量を確認した" &&
             !As100201PanelCommand.TryParse("ACT:MAXFLOW:DONE:MOVED", out _) && !As100201PanelCommand.TryParse("ACT:MAXFLOW:START", out _), "MAXFLOW line");
-        Check(As100201PanelProtocol.PanelVersion == 26 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 26");
+        Check(As100201PanelProtocol.PanelVersion == 27 && As100201PanelProtocol.MaxFlowCheck(true) == "MAXFLOWCHECK:1", "panel version 27");
 
         // 高い・合う・低い: 判定と同じ模擬の波形(PC +30 mA で 3.90、CR -30 mA で 5.13〜5.14 L/min)。
         var current = new List<double>();
@@ -1518,7 +1535,7 @@ internal static class LearningChecks
         public event Action<string>? LineReceived;
         public event Action? Disconnected;
         public bool IsConnected { get; private set; }
-        public string HelloReply = "AS100201_PANEL_READY:26";
+        public string HelloReply = "AS100201_PANEL_READY:27";
         public bool Fail;
         public List<string> Sent { get; } = new();
         public List<string> Requests { get; } = new();
@@ -1600,7 +1617,7 @@ internal static class LearningChecks
         await panel.MaintainAsync();
         Check(!panel.IsConnected && statuses[^1].Contains("版 7"), "wrong version accepted");
         // 起動通知で古い状態を捨てる。
-        link.HelloReply = "AS100201_PANEL_READY:26";
+        link.HelloReply = "AS100201_PANEL_READY:27";
         await Task.Delay(2100);
         await panel.MaintainAsync();
         for (int i = 0; i < 6; i++) { link.Receive($"DIAG_FRAME:{seq}:{seq * 250}"); seq++; await Task.Delay(250); }

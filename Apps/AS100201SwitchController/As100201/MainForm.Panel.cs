@@ -318,6 +318,9 @@ internal sealed partial class MainForm : Form
             case As100201PanelCommandKind.Judge:
                 HandlePanelJudge(command);
                 break;
+            case As100201PanelCommandKind.Serial:
+                HandlePanelSerial(command);   // 版 27: Tab5 の数字の画面で打ったシリアル番号
+                break;
             case As100201PanelCommandKind.MaxFlowCheck:
                 HandlePanelMaxFlow(command);
                 break;
