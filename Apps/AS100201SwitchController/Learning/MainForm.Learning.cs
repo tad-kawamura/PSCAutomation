@@ -127,14 +127,18 @@ internal sealed partial class MainForm : Form
         {
             if (e.KeyCode != Keys.Enter) return;
             e.SuppressKeyPress = true;
-            DecideSerial();
+            // Enter で番号が決まったら、LOGGER を前に出す(2026-12-04 人の要望。次は LOGGER・Tab5 で測るため)。
+            // 「決定」ボタンでは出さない(押した人がアプリの画面を見ているため。AI の決め)。
+            // 確認のメッセージボックスや後片付けが終わってから出すよう、BeginInvoke で後に回す。
+            if (DecideSerial() && IsHandleCreated)
+                BeginInvoke(new Action(() => ShowLoggerForPanel("シリアル番号の決定")));
         };
         serialRow.Controls.Add(_serialTextBox);
         _serialButton.AutoSize = true;
         _serialButton.MinimumSize = new Size(90, 34);
         _serialButton.Text = "決定";
         _serialButton.Margin = new Padding(0, 2, 16, 2);
-        _serialButton.Click += (_, _) => DecideSerial();
+        _serialButton.Click += (_, _) => _ = DecideSerial();
         serialRow.Controls.Add(_serialButton);
         _serialValueLabel.AutoSize = true;
         _serialValueLabel.Font = new Font(Font.FontFamily, 14, FontStyle.Bold);
@@ -227,22 +231,23 @@ internal sealed partial class MainForm : Form
         !_operationInProgress && !_waveformRestartInProgress && !PanelBusy && !_serialDialogOpen && !_closing;
 
     // 「決定」(Enter)。数字をシリアル番号にし、台帳にもうある番号なら続きにするか確かめてから決める(2026-11-26 人の決定)。
-    private void DecideSerial()
+    // 番号が決まった(同じ番号のままを含む)ら true。入れ直し・台帳の失敗・続きにしないなら false。
+    private bool DecideSerial()
     {
-        if (_learning is null || !SerialInputAllowed) return;
+        if (_learning is null || !SerialInputAllowed) return false;
         if (!As100201LearningSession.TryFormatSerial(_serialTextBox.Text, out string serial, out string error))
         {
             AppendLog(error);
             ErrorNotification.Show(this, error, "シリアル番号", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             _serialTextBox.Focus();
             _serialTextBox.SelectAll();
-            return;
+            return false;
         }
         if (serial == _learning.SerialNumber)
         {
             AppendLog($"シリアル番号は {serial} のままです。");
             _serialTextBox.Clear();
-            return;
+            return true;
         }
         _serialDialogOpen = true;
         RefreshReadiness();
@@ -255,7 +260,7 @@ internal sealed partial class MainForm : Form
             {
                 AppendLog($"台帳を読めないため、シリアル番号 {serial} を決められません：{ex.Message}");
                 ErrorNotification.Show(this, $"台帳を読めないため、シリアル番号を決められません。\r\n\r\n{ex.Message}", "シリアル番号", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
+                return false;
             }
             if (history is not null)
             {
@@ -271,12 +276,14 @@ internal sealed partial class MainForm : Form
                     AppendLog($"{serial} の続きにするのをやめました。番号を入れ直してください。");
                     _serialTextBox.Focus();
                     _serialTextBox.SelectAll();
-                    return;
+                    return false;
                 }
             }
             // 番号の行を書く前に写す(この個体の始めの台帳。台帳が壊れても前の個体までは戻せる)。
             BackupLedger(serial);
-            if (_learning.SelectSerial(serial, history)) _serialTextBox.Clear();
+            if (!_learning.SelectSerial(serial, history)) return false;
+            _serialTextBox.Clear();
+            return true;
         }
         finally
         {
