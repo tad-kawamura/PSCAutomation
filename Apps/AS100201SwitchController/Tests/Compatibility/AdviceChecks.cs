@@ -111,6 +111,7 @@ internal static class AdviceChecks
             OpRow(T(0, 21), "ノズル P", "合わせた"),
             Press(T(0, 22), "PC"), Press2(T(0, 30), "CR", 900), Meas(T(0, 40), "c.xdt"),
             OpRow(T(0, 41), "減磁", "合わせ始め", "ちょんちょん"),
+            Press(T(0, 42), "PC"), Meas(T(0, 48), "f.xdt"),
             OpRow(T(0, 50), "減磁", "合わせた", "ちょんちょん"),
             // 取り消した測定は数えない。
             Press(T(1, 0), "PC"), Meas(T(1, 10), "d.xdt"),
@@ -126,7 +127,8 @@ internal static class AdviceChecks
         {
             ["a.xdt"] = new(new(3.40, null, null), null),
             ["b.xdt"] = new(new(3.85, 4.20, null), null),
-            ["c.xdt"] = new(new(3.85, 4.20, null), new(9.60, 6.20, null)),
+            ["c.xdt"] = new(new(3.85, 4.20, null) { Peak = 4.6 }, new(9.60, 6.20, null)),
+            ["f.xdt"] = new(new(3.95, 3.80, null) { Peak = 3.9 }, null),
             ["d.xdt"] = new(new(5.00, null, null), null),
             ["e.xdt"] = new(new(3.80, 3.70, null), null)
         };
@@ -138,6 +140,21 @@ internal static class AdviceChecks
         // 減磁のあと両方捨てた。e.xdt の PC だけ → CR がまだ = 測ってくださいの場面で見ただけ。完了はノズル P のあと(値なし)。
         Check(examples.Count(As100201AdviceScene.Measure, "ノズル P（見ただけ）") == 1 && examples.Count(As100201AdviceScene.NotStarted, "完了") == 1, "advice history check");
         Check(examples.Total == 4, "advice history total " + examples.Total);
+        // 予測: 完了までに数えた調整操作は ノズル P → 減磁 → ノズル P（見ただけ）(戻るで取り消した合わせ始めは除く)。
+        Check(examples.Outcomes(As100201AdviceScene.NozzlePIn, "ノズル P").SequenceEqual([2]) && examples.Outcomes(As100201AdviceScene.Demag, "減磁").SequenceEqual([1]) &&
+              examples.Outcomes(As100201AdviceScene.Measure, "ノズル P（見ただけ）").SequenceEqual([0]), "advice history outcomes");
+        // 減磁の傾向: ちょんちょんの前(c.xdt)と合わせている間(f.xdt)。PC 立ち上がり 3.85 → 3.95 右へ、流量 4.20 → 3.80 下がる、はね上がり 0.40 → 0.10 減る。
+        Check(examples.DemagCount == 1 && examples.DemagTrend("PC 立ち上がり") == (1, 0, 0) && examples.DemagTrend("PC 流量") == (0, 1, 0) &&
+              examples.DemagTrend("はね上がり") == (0, 1, 0) && examples.DemagTrend("CR 流量") == (0, 0, 0), "advice demag trend");
+        string trend = examples.DemagTrendText();
+        Check(trend == "減磁の傾向（参考・1 回）：PC 立ち上がり 右へ 1/1・PC 流量 下がる 1/1・はね上がり 減る 1/1", "advice demag trend text: " + trend);
+        var made = new As100201AdviceExamples();
+        made.AddOutcome(As100201AdviceScene.NozzlePOut, "ノズル P", 3); made.AddOutcome(As100201AdviceScene.NozzlePOut, "ノズル P", 2);
+        made.AddOutcome(As100201AdviceScene.NozzlePOut, "ノズル R", 6); made.AddOutcome(As100201AdviceScene.NozzlePOut, "ノズル R", 8);
+        made.AddOutcome(As100201AdviceScene.NozzlePOut, "減磁", 1);
+        string prediction = made.PredictionText(As100201AdviceScene.NozzlePOut);
+        Check(prediction == "早く終わった：ノズル P（このあと平均 2.5 回で完了・2 件）" && made.PredictionText(As100201AdviceScene.NozzlePIn) == "" &&
+              new As100201AdviceExamples().DemagTrendText() == "減磁の傾向：まだ無し", "advice prediction: " + prediction);
         string text = examples.Describe(As100201AdviceScene.NozzlePIn, 5);
         Check(text == "過去の似た場面 1 件（少ない）：ノズル P 1", "advice describe: " + text);
         Check(examples.Describe(As100201AdviceScene.Magnetize, 5) == "過去の似た場面：まだ無し" && examples.Describe(As100201AdviceScene.Measure, 5) == "", "advice describe empty");
@@ -193,13 +210,13 @@ internal static class AdviceChecks
             string cachePath = Path.Combine(root, As100201AdviceHistory.CacheFileName);
             var cache = new Dictionary<string, As100201AdviceHistory.MeasurementValues>
             {
-                [As100201AdviceHistory.CacheKey(@"SN1\a.xdt", "P0,C900")] = new(new(3.85, 4.2, null), new(null, null, As100201Judgement.NoFlow)),
+                [As100201AdviceHistory.CacheKey(@"SN1\a.xdt", "P0,C900")] = new(new(3.85, 4.2, null) { Peak = 4.75 }, new(null, null, As100201Judgement.NoFlow)),
                 [As100201AdviceHistory.CacheKey(@"SN1\b.xdt", "P0")] = new(null, null, "読めない")
             };
             As100201AdviceHistory.SaveCache(cachePath, cache);
             var back = As100201AdviceHistory.LoadCache(cachePath);
             var a = back[As100201AdviceHistory.CacheKey(@"SN1\a.xdt", "P0,C900")];
-            Check(back.Count == 2 && a.Pc!.Rise == 3.85 && a.Pc.Flow == 4.2 && a.Cr!.FlowProblem == As100201Judgement.NoFlow && a.Cr.Rise is null &&
+            Check(back.Count == 2 && a.Pc!.Rise == 3.85 && a.Pc.Flow == 4.2 && a.Pc.Peak == 4.75 && a.Cr!.Peak is null && a.Cr!.FlowProblem == As100201Judgement.NoFlow && a.Cr.Rise is null &&
                   back[As100201AdviceHistory.CacheKey(@"SN1\b.xdt", "P0")].Problem == "読めない", "advice cache round trip");
 
             // ADVICE: の行(区切りの | と改行は文から除く)。
@@ -227,6 +244,8 @@ internal static class AdviceChecks
         Check(reading?.Rise is double rise && Math.Abs(rise - 3.66) < 0.05, "advice reading rise " + reading?.Rise?.ToString(CultureInfo.InvariantCulture));
         double expected = ((0.14 + 26.2 * 0.135) + (0.14 + 26.6 * 0.135)) / 2;
         Check(reading?.Flow is double f && Math.Abs(f - expected) < 0.02, "advice reading flow " + reading?.Flow?.ToString(CultureInfo.InvariantCulture));
+        // 最大の流量: PC の向き(+)の所の最大(帰りの 40 mA で 0.14 + 36.6 × 0.135)。
+        Check(reading?.Peak is double peak && Math.Abs(peak - (0.14 + 36.6 * 0.135)) < 0.01, "advice reading peak " + reading?.Peak?.ToString(CultureInfo.InvariantCulture));
         Check(As100201Judgement.ReadAdviceSide(current, flow, interval, [new(true, false, 0)], false, new As100201JudgeSettings()) is null, "advice reading other side");
         // 流量なし(流路が反対側)。
         var zero = flow.Select(_ => 0.0).ToList();

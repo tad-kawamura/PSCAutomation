@@ -89,11 +89,20 @@ internal sealed record As100201AdviceSide(double? Rise, double? Flow, string? Fl
 {
     public static readonly As100201AdviceSide Empty = new(null, null, null);
 
+    // 流量を読んだ区間の最大の流量(Peak − Flow がはね上がりの目安。2026-12-04)。流量と一緒に変わる。
+    public double? Peak { get; init; }
+
     // 新しく読めた値で上書きする(読めなかった値は前のまま)。流量が読めたら「流量なし」は消す。
     public As100201AdviceSide Merge(As100201AdviceReading reading) => new(
         reading.Rise ?? Rise,
         reading.Flow ?? Flow,
-        reading.Flow is not null ? null : reading.FlowProblem ?? FlowProblem);
+        reading.Flow is not null ? null : reading.FlowProblem ?? FlowProblem)
+    {
+        Peak = reading.Flow is not null ? reading.Peak : Peak
+    };
+
+    // 上の方のはね上がり(最大の流量 − ±30 mA の流量)。読めていなければ null。
+    public double? Overshoot => Peak is double p && Flow is double f ? p - f : null;
 
     public bool Complete => Rise is not null && Flow is not null;
     public bool Any => Rise is not null || Flow is not null || FlowProblem is not null;

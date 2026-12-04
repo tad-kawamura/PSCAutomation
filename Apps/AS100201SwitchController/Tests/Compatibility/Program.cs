@@ -88,7 +88,10 @@ internal static class Program
             {
                 if (examples.Count(scene) == 0) continue;
                 Console.WriteLine($"場面 {(int)scene} {scene}: {examples.Describe(scene, settings.FewExamples)}");
+                string prediction = examples.PredictionText(scene);
+                if (prediction.Length > 0) Console.WriteLine("    " + prediction);
             }
+            Console.WriteLine(examples.DemagTrendText());
             return 0;
         }
 

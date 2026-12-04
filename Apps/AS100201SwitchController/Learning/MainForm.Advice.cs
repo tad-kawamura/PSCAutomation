@@ -98,17 +98,27 @@ internal sealed partial class MainForm : Form
         SendAdvice();
     }
 
-    private string ExamplesText(As100201AdviceDecision decision) =>
-        decision.Scene is As100201AdviceScene.NotStarted or As100201AdviceScene.Measure ? ""
-        : _adviceExamples is null ? AdviceLoadingText
-        : _adviceExamples.Describe(decision.Scene, _adviceSettings.FewExamples);
+    // 2 行目(過去の例)。2026-12-04(人「あてにならなくてもいいから今の学習の結果を Tab5 に」): 減磁を指示しているとき・
+    // ちょんちょんで合わせているときは減磁の傾向、ほかは「早く終わった操作」(予測)と過去の似た場面の数。
+    private string ExamplesText(As100201AdviceDecision decision)
+    {
+        if (decision.Scene is As100201AdviceScene.NotStarted or As100201AdviceScene.Measure && !AligningTap) return "";
+        if (_adviceExamples is null) return AdviceLoadingText;
+        if (AligningTap || decision.Scene is As100201AdviceScene.Demag or As100201AdviceScene.DemagPcOnly)
+            return _adviceExamples.DemagTrendText();
+        string prediction = _adviceExamples.PredictionText(decision.Scene);
+        string examples = _adviceExamples.Describe(decision.Scene, _adviceSettings.FewExamples);
+        return prediction.Length == 0 ? examples : prediction + "／" + examples;
+    }
+
+    private bool AligningTap => _adviceAligning is { Key: As100201Advice.KeyDemag };
 
     // Tab5 へ送る行。番号が無いときは空(Tab5 は番号の案内を出している)。
     private string AdviceLine()
     {
         if (_learning is not { SerialNumber: not null } || _adviceDecision is not { } decision) return As100201PanelProtocol.Advice("", "");
         if (_learning.Reworking) return As100201PanelProtocol.Advice(AdviceReworkingText, "");
-        string detail = decision.Scene is As100201AdviceScene.Measure ? "読めている値：" + decision.Values : ExamplesText(decision);
+        string detail = decision.Scene is As100201AdviceScene.Measure && !AligningTap ? "読めている値：" + decision.Values : ExamplesText(decision);
         return As100201PanelProtocol.Advice(decision.Text, detail);
     }
 

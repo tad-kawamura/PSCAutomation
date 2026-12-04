@@ -37,15 +37,92 @@ internal sealed class As100201AdviceExamples
         string list = string.Join("・", top.Take(4).Select(p => $"{p.Key} {p.Value}")) + (top.Count > 4 ? "・ほか" : "");
         return $"過去の似た場面 {total} 件{(total < fewExamples ? "（少ない）" : "")}：{list}";
     }
+
+    // ---- 予測(2026-12-04、人「あてにならなくてもいいから今の学習の結果を Tab5 に」) ----
+    // 場面ごと・操作ごとに、その操作の始めから完了までに、あと何回調整操作をしたか。完了した番号だけ。
+    private readonly Dictionary<(As100201AdviceScene Scene, string Action), List<int>> _remaining = [];
+
+    public void AddOutcome(As100201AdviceScene scene, string action, int remainingOperations)
+    {
+        if (!_remaining.TryGetValue((scene, action), out var list)) _remaining[(scene, action)] = list = [];
+        list.Add(remainingOperations);
+    }
+
+    public IReadOnlyList<int> Outcomes(As100201AdviceScene scene, string action) =>
+        _remaining.TryGetValue((scene, action), out var list) ? list : [];
+
+    // この場面で、完了までの操作の回数が平均でいちばん少なかった操作(各 MinOutcomes 件以上、比べる操作が 2 つ以上のときだけ)。
+    // 例「早く終わった：ノズル R（このあと平均 4.2 回で完了・5 件）」。言えなければ空。
+    public const int MinOutcomes = 2;
+
+    public string PredictionText(As100201AdviceScene scene)
+    {
+        if (scene is As100201AdviceScene.NotStarted or As100201AdviceScene.Measure or As100201AdviceScene.AllMatch) return "";
+        var candidates = _remaining.Where(p => p.Key.Scene == scene && p.Key.Action != As100201Advice.KeyDone && p.Value.Count >= MinOutcomes)
+            .Select(p => (p.Key.Action, Average: p.Value.Average(), p.Value.Count))
+            .OrderBy(c => c.Average).ThenByDescending(c => c.Count).ThenBy(c => c.Action, StringComparer.Ordinal).ToList();
+        if (candidates.Count < 2) return "";
+        var best = candidates[0];
+        return $"早く終わった：{best.Action}（このあと平均 {best.Average.ToString("0.0", CultureInfo.InvariantCulture)} 回で完了・{best.Count} 件）";
+    }
+
+    // ---- 減磁で波形が変わる方向・傾向(2026-12-04、人「量ではなく、変化する方向や傾向を学習して欲しい」) ----
+    // 項目ごとに、減磁の前後で増えた・減った・変わらない(差が小さい)の回数。
+    public const double TrendSameLimit = 0.05;
+    private readonly Dictionary<string, (int Up, int Down, int Same)> _demagTrend = new(StringComparer.Ordinal);
+    public int DemagCount { get; private set; }
+
+    public static readonly string[] TrendItems = ["PC 立ち上がり", "CR 立ち上がり", "PC 流量", "CR 流量", "はね上がり"];
+
+    public void AddDemag(As100201AdviceState before, As100201AdviceState after)
+    {
+        DemagCount++;
+        void Item(string name, double? b, double? a)
+        {
+            if (b is not double x || a is not double y) return;
+            var (up, down, same) = _demagTrend.GetValueOrDefault(name);
+            double d = y - x;
+            _demagTrend[name] = d > TrendSameLimit ? (up + 1, down, same) : d < -TrendSameLimit ? (up, down + 1, same) : (up, down, same + 1);
+        }
+        Item(TrendItems[0], before.Pc.Rise, after.Pc.Rise);
+        Item(TrendItems[1], before.Cr.Rise, after.Cr.Rise);
+        Item(TrendItems[2], before.Pc.Flow, after.Pc.Flow);
+        Item(TrendItems[3], before.Cr.Flow, after.Cr.Flow);
+        Item(TrendItems[4], before.Pc.Overshoot, after.Pc.Overshoot);
+        Item(TrendItems[4], before.Cr.Overshoot, after.Cr.Overshoot);
+    }
+
+    public (int Up, int Down, int Same) DemagTrend(string item) => _demagTrend.GetValueOrDefault(item);
+
+    // Tab5 の 2 行目(減磁を指示しているとき・ちょんちょんで合わせているとき)。
+    // 例「減磁の傾向（参考・20 回）：PC 立ち上がり 右へ 15/18・CR 立ち上がり 右へ 9/12・PC 流量 下がる 17/18・CR 流量 下がる 10/12・はね上がり 減る 8/10」
+    // 項目ごとに多い方の向きと「その回数/比べられた回数」(変わらないも分母に入る)。
+    public string DemagTrendText()
+    {
+        if (DemagCount == 0) return "減磁の傾向：まだ無し";
+        var parts = new List<string>();
+        for (int i = 0; i < TrendItems.Length; i++)
+        {
+            var (up, down, same) = DemagTrend(TrendItems[i]);
+            int n = up + down + same;
+            if (n == 0) continue;
+            bool rise = i < 2;
+            string word = up > down ? (rise ? "右へ" : "増える") : down > up ? (rise ? "左へ" : i == 4 ? "減る" : "下がる") : "どちらとも";
+            if (!rise && up > down && i < 4) word = "上がる";
+            parts.Add($"{TrendItems[i]} {word} {Math.Max(up, down)}/{n}");
+        }
+        return $"減磁の傾向（参考・{DemagCount} 回）：" + (parts.Count == 0 ? "比べられる値なし" : string.Join("・", parts));
+    }
 }
 
 internal static class As100201AdviceHistory
 {
     public const string CacheFileName = "指示の元.csv";
     // 読み方を変えたら上げる(覚えた値を読み直す)。
-    public const string ReaderVersion = "1";
+    // 2: 最大の流量(はね上がりの目安)の列を足した(2026-12-04)。
+    public const string ReaderVersion = "2";
     private static readonly string[] CacheColumns =
-        ["ファイル", "区間", "読み方", "PC 立ち上がり", "PC 流量", "PC 流量の問題", "CR 立ち上がり", "CR 流量", "CR 流量の問題", "読めない理由"];
+        ["ファイル", "区間", "読み方", "PC 立ち上がり", "PC 流量", "PC 流量の問題", "PC 最大の流量", "CR 立ち上がり", "CR 流量", "CR 流量の問題", "CR 最大の流量", "読めない理由"];
 
     public sealed record MeasurementValues(As100201AdviceReading? Pc, As100201AdviceReading? Cr, string? Problem = null);
 
@@ -101,6 +178,7 @@ internal static class As100201AdviceHistory
     }
 
     // 台帳をなぞって数える。readValues は測定の行のファイル(台帳の書き方)と区間から値を返す(読めなければ null)。
+    // 2026-12-04 追加: 完了までの操作の回数(予測)と、減磁の前後の向き(減磁の傾向)も数える。
     public static As100201AdviceExamples Build(IReadOnlyList<As100201LedgerRow> rows, IReadOnlyList<As100201CorrectionRow> corrections,
         Func<string, IReadOnlyList<As100201JudgeSegment>, MeasurementValues?> readValues, As100201AdviceSettings settings,
         Action<string, As100201AdviceDecision, string>? observe = null)
@@ -109,11 +187,22 @@ internal static class As100201AdviceHistory
         var unused = UnusedFiles(rows, corrections);
         var states = new Dictionary<string, As100201AdviceState>(StringComparer.Ordinal);
         var presses = new Dictionary<string, List<As100201LedgerRow>>(StringComparer.Ordinal);
-        var pending = new Dictionary<string, (As100201AdviceDecision Decision, string Key)>(StringComparer.Ordinal);
+        var pending = new Dictionary<string, (As100201AdviceDecision Decision, string Key, OperationEvent Event, As100201AdviceState Before)>(StringComparer.Ordinal);
+        // 番号ごとの、完了までの調整操作の並び(完了したときに「このあと何回」を数える)。
+        var events = new Dictionary<string, List<OperationEvent>>(StringComparer.Ordinal);
+        // しっかり減磁のあと、次の測定を待っている(前の値)。次の調整操作が先に来たら捨てる。
+        var demagWaiting = new Dictionary<string, As100201AdviceState>(StringComparer.Ordinal);
         void Count(string serial, As100201AdviceDecision decision, string label)
         {
             examples.Add(decision.Scene, label);
             observe?.Invoke(serial, decision, label);
+        }
+        OperationEvent NewEvent(string serial, As100201AdviceScene scene, string? label)
+        {
+            if (!events.TryGetValue(serial, out var list)) events[serial] = list = [];
+            var e = new OperationEvent(scene) { Label = label };
+            list.Add(e);
+            return e;
         }
         foreach (var row in rows)
         {
@@ -124,9 +213,12 @@ internal static class As100201AdviceHistory
             {
                 case As100201LedgerEventKind.SerialSet:
                     // 番号を決め直したら、アプリと同じく最初から(続きでも、前の値は持ち越さない)。
+                    // 新しく始めた番号は、前の途中の操作の並びも捨てる(続きなら持ち越す)。
                     states[serial] = As100201AdviceState.Empty;
                     presses.Remove(serial);
                     pending.Remove(serial);
+                    demagWaiting.Remove(serial);
+                    if (row.Note.StartsWith("新規", StringComparison.Ordinal)) events.Remove(serial);
                     continue;
                 case As100201LedgerEventKind.Pressed:
                     if (!presses.TryGetValue(serial, out var list)) presses[serial] = list = [];
@@ -145,11 +237,16 @@ internal static class As100201AdviceHistory
                     if (values.Pc is not null) state = state.Merge(true, values.Pc);
                     if (values.Cr is not null) state = state.Merge(false, values.Cr);
                     states[serial] = state;
+                    if (demagWaiting.Remove(serial, out var beforeDemag)) examples.AddDemag(beforeDemag, state);
                     continue;
                 }
                 case As100201LedgerEventKind.Undo:
                     // 合わせ始めの取消(ノズルの「戻る」など)は数えない。
-                    if (pending.TryGetValue(serial, out var p) && p.Key == row.Operation) pending.Remove(serial);
+                    if (pending.TryGetValue(serial, out var p) && p.Key == row.Operation)
+                    {
+                        pending.Remove(serial);
+                        events.GetValueOrDefault(serial)?.Remove(p.Event);
+                    }
                     continue;
             }
             string? key = As100201Advice.OperationKey(row);
@@ -157,10 +254,29 @@ internal static class As100201AdviceHistory
             if (As100201Advice.IsOperationStart(row))
             {
                 var decision = As100201Advice.Decide(state, settings);
+                demagWaiting.Remove(serial);
+                if (key == As100201Advice.KeyDone)
+                {
+                    Count(serial, decision, key);
+                    // 完了。この番号の操作ごとに「このあと何回の調整操作で完了したか」を数える。
+                    if (events.Remove(serial, out var done))
+                    {
+                        var counted = done.Where(e => e.Label is not null).ToList();
+                        for (int i = 0; i < counted.Count; i++) examples.AddOutcome(counted[i].Scene, counted[i].Label!, counted.Count - 1 - i);
+                    }
+                    continue;
+                }
                 bool aligning = key is As100201Advice.KeyNozzleP or As100201Advice.KeyNozzleR ||
                                 (key == As100201Advice.KeyDemag && row.Degree == "ちょんちょん");
-                if (aligning) pending[serial] = (decision, key);
-                else Count(serial, decision, As100201Advice.ActionLabel(key, row.Direction));
+                if (aligning) pending[serial] = (decision, key, NewEvent(serial, decision.Scene, null), state);
+                else
+                {
+                    string label = As100201Advice.ActionLabel(key, row.Direction);
+                    Count(serial, decision, label);
+                    NewEvent(serial, decision.Scene, label);
+                    // しっかり減磁は、次の測定の値と比べる(その前に次の操作が来たら比べない)。
+                    if (key == As100201Advice.KeyDemag) demagWaiting[serial] = state;
+                }
                 states[serial] = state.AfterOperation(key);
                 continue;
             }
@@ -168,10 +284,20 @@ internal static class As100201AdviceHistory
             if (pending.TryGetValue(serial, out var open) && open.Key == key)
             {
                 pending.Remove(serial);
-                Count(serial, open.Decision, EndLabel(key, row.Note));
+                string label = EndLabel(key, row.Note);
+                Count(serial, open.Decision, label);
+                open.Event.Label = label;
+                // ちょんちょんは、合わせ始めの前の値と、合わせている間に測った値を比べる(見ただけは無い)。
+                if (key == As100201Advice.KeyDemag) examples.AddDemag(open.Before, state);
             }
         }
         return examples;
+    }
+
+    private sealed class OperationEvent(As100201AdviceScene scene)
+    {
+        public As100201AdviceScene Scene { get; } = scene;
+        public string? Label { get; set; }
     }
 
     // 合わせ終わりの行から、数える操作の名前(「見ただけ」は動かしていないので分ける)。
@@ -196,8 +322,8 @@ internal static class As100201AdviceHistory
             if (f.Count != CacheColumns.Length || f[2] != ReaderVersion) continue;
             static double? D(string s) => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
             static string? S(string s) => s.Length == 0 ? null : s;
-            As100201AdviceReading? Side(int i) => f[i] == "-" ? null : new(D(f[i]), D(f[i + 1]), S(f[i + 2]));
-            cache[CacheKey(f[0], f[1])] = new(Side(3), Side(6), S(f[9]));
+            As100201AdviceReading? Side(int i) => f[i] == "-" ? null : new(D(f[i]), D(f[i + 1]), S(f[i + 2])) { Peak = D(f[i + 3]) };
+            cache[CacheKey(f[0], f[1])] = new(Side(3), Side(7), S(f[11]));
         }
         return cache;
     }
@@ -211,7 +337,7 @@ internal static class As100201AdviceHistory
             int bar = key.IndexOf('|');
             static string D(double? x) => x?.ToString("R", CultureInfo.InvariantCulture) ?? "";
             static IEnumerable<string> Side(As100201AdviceReading? r) =>
-                r is null ? ["-", "", ""] : [D(r.Rise), D(r.Flow), r.FlowProblem ?? ""];
+                r is null ? ["-", "", "", ""] : [D(r.Rise), D(r.Flow), r.FlowProblem ?? "", D(r.Peak)];
             var fields = new[] { key[..bar], key[(bar + 1)..], ReaderVersion }.Concat(Side(v.Pc)).Concat(Side(v.Cr)).Append(v.Problem ?? "");
             text.Append(string.Join(",", fields.Select(As100201LedgerRow.Quote))).Append("\r\n");
         }
